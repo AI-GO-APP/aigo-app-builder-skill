@@ -48,7 +48,7 @@
 | 執行期建表、改欄位 | | 改設計 | |
 | 單檔 > 100 MB、自架 storage | | | |
 | Node.js 原生模組、動態 `import()` | | 改設計 | |
-| 直連外部 DB、自帶 Postgres／Redis（兩條線都禁；唯一例外見規則 32，核准紀錄存在才生效） | | 資料進平台的表；撞到交易／FK／RLS 且改不掉設計 → 提例外申請，不自己開 | |
+| 直連外部 DB、自帶 Postgres／Redis（兩條線都禁，規則 32） | | 資料進平台表；Hosted App 自己用的資料在租戶有專屬資料庫時放專屬資料庫；撞到交易／FK／RLS 且改不掉設計 → 問平台團隊能不能開通專屬資料庫，不自己開 | |
 
 ### 四.1 常駐決策（**每支 app 都要有一個結論**；兩條線預設都是「關」）
 
@@ -88,7 +88,7 @@ Custom App 的 action 是 request/response，沒有 A 的前兩題（平台排�
 
 | 問 | 用戶的回答 | 換算 |
 |---|-----------|------|
-| 上線後有沒有**正式資料**會被測試動作污染？（真使用者的表、外接庫） | | 有 → 要 UAT |
+| 上線後有沒有**正式資料**會被測試動作污染？（真使用者的表、專屬資料庫） | | 有 → 要 UAT |
 | 有沒有**對外副作用**？（寄信、推播、打第三方、webhook） | | 有 → 要 UAT |
 | 兩題皆否 | | `UAT＝無；理由；風險` |
 
@@ -126,7 +126,8 @@ Custom App 的 action 是 request/response，沒有 A 的前兩題（平台排�
 - 每個實體先查 `references/default-table-lookup.md` §2，再 `aigo_data.py meta tables --source erp --grep <關鍵字>`；
   使用者的口語與原系統表名都不是語意，「這張表在講什麼」才是
 - **欄位有無只認引用面** `GET /refs/tables/{t}/columns`——Meta 面的 `fields` 是策展白名單會少欄（查表 §0）
-- 軌：引用（Data Reference）／延伸欄位／custom_data／自建表（重用既有或新建）
+- 軌：引用（Data Reference）／延伸欄位／custom_data／自建表（重用既有或新建）／專屬資料庫（只限 Hosted App 自己用、
+  租戶有專屬資料庫時；`dev-rules.md` 規則 32）
   ——**延伸欄位只能填在「app 執行期不讀這個欄位」時**（app 內取不到 EAV 值，`data-center.md` §10）
 - 「沒想到有」不是不採用理由；「查過 `crm_leads`，但需要唯一約束與真 FK」才是
 
@@ -169,7 +170,7 @@ Custom App 的 action 是 request/response，沒有 A 的前兩題（平台排�
 - **每一列**都要在拆分理由欄後附常駐結論（§四.1）：`常駐＝關（預設）` 或 `常駐＝開；理由；退場條件`；沒填＝關
   ——Hosted 走 §四.1-A 三問，Custom 走 §四.1-B（沒命中即時互動訊號就是 `常駐＝關（預設）`，不必問 owner）
 - 使用者有內有外**不是**拆分理由——同一支 internal app 用角色分流，或兩支 internal app 各掛不同白名單
-- 混合方案：兩邊共用的資料落平台側（預設表引用＋自建表），Hosted 走 Open Proxy；
+- 混合方案：兩邊共用的資料落平台表（預設表引用＋自建表），Hosted 走 Open Proxy；只有 Hosted 自己用的資料才可放專屬資料庫；
   不得把 DB 立成 Hosted App（規則 32）；Hosted 當 Custom 後端 → `public` ＋ 自驗簽章（`hosted-apps.md` §5.1）
 
 ## 授權架構表（`member-admin.md` §1；計畫第 1.7 項，與 app 分配表並列）

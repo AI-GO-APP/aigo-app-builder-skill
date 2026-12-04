@@ -104,6 +104,17 @@ action 直打 `ext-values` 端點是 401（無使用者身分）；前端手打�
 
 ---
 
+## 平台表與專屬資料庫
+
+**平台表**是預設表與自建表的合稱。Custom App、ERP 模組與其他平台功能讀寫的都是平台表。
+
+**專屬資料庫**是租戶一顆的 PostgreSQL 17，給 Hosted App 放自己的資料。它不是平台的表，也不是第三類表：
+它連不回平台表，平台功能與 Custom App 都讀不到它。只有專屬節點租戶才有，正式環境由平台開通。
+Hosted App 綁定後，平台注入 `DATABASE_URL` 與 `DIRECT_URL`。
+資料放哪裡照 `references/dev-rules.md` 規則 32 判；用法見 `references/hosted-apps.md` §7.2。
+
+---
+
 ## 事件觸發：兩個來源，同一條管線
 
 ### Webhook

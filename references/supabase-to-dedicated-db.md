@@ -2,7 +2,8 @@
 
 > **適用**：Hosted App 目前用連線字串（環境變數，名稱不限）直連外接的 Supabase PostgreSQL，租戶已經開通
 > AI GO 專屬資料庫（一租戶一顆 PostgreSQL 17），要把資料搬進去並讓 App 改連專屬資料庫。
-> **不適用**：資料要進平台表（`hosted-apps.md` §7.1）；來源不是 PostgreSQL；App 用到 Supabase 的
+> **不適用**：資料要進平台表（Custom App、ERP 或其他平台功能要讀的資料，或租戶沒有專屬資料庫；`dev-rules.md` 規則 32、
+> `hosted-apps.md` §7.1）；來源不是 PostgreSQL；App 用到 Supabase 的
 > Auth、Storage、Realtime、Edge Functions，或用 `supabase-js`／REST（Data API）讀寫資料而不是直連。
 > 這份只搬 `public` schema 的資料，那些功能要另外處理（檢查方式見 §2 第 3 項）。
 >

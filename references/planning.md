@@ -93,7 +93,8 @@
    - **Hosted 當 Custom 的後端**（常駐進程接在 Custom 介面後面）→ Hosted 設 `public` ＋ 自驗簽章，
      `internal` 的 proxy 會把 Server Action 的呼叫導去登入（`product-line-decision.md` §5）
    - 判走 Hosted App 的 app → `references/hosted-apps.md`，不走本 skill 的 Phase 2–4；
-     「Hosted = 整套搬」指程式不指資料，業務資料一律落平台的表（`hosted-apps.md` §7.1）；
+     「Hosted = 整套搬」指程式不指資料；資料落點照規則 32：其他平台功能要讀的落平台表，只有 Hosted 自己用的資料
+     在租戶有專屬資料庫時放專屬資料庫（`hosted-apps.md` §7.1、§7.2）；
      **部署前必過 `hosted-apps.md` §3.0 的 `always_on` 決策閘**（下一項）
    - **常駐（`always_on`）兩條線都要有結論，預設都是 `false`**——Hosted 過 `hosted-apps.md` §3.0 三問；
      **Custom App 過 `custom-app-dev-guide.md` §28.1，而且答案幾乎一律是「關」**：action 是 request/response，

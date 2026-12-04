@@ -26,6 +26,7 @@ AI GO 預先定義了中小企業通用的資料庫結構（預設表），同�
 > **術語先讀 `CONTEXT.md`**——表只有**預設表／自建表**兩大類；
 > 「CustomObject / Data Reference / 延伸欄位 / app_domain」是機制詞不是第三類表。
 > 六個詞容易混用，混了就會寫錯 code。（舊文件的「SaaS 表」＝預設表，已停用）
+> Hosted App 在租戶有**專屬資料庫**時可以把自己的資料放那裡；它不是平台的表，Custom App 讀不到（`CONTEXT.md`、規則 32）。
 
 ## 與學習版協作（僅課程工作區適用）
 
@@ -282,7 +283,7 @@ Custom 過 `custom-app-dev-guide.md` §28.1（答案幾乎一律是「關」，�
 | 29 | **所有 API 一律走租戶空間 `https://[tenant].ai-go.app/*`** | ★ 強制 |
 | 30 | **資料畫面要做完四態（載入中／有資料／空資料／錯誤），送出中要鎖按鈕；啟動先渲染 skeleton** | ★ 強制 |
 | 31 | **Internal app 前端禁止直呼自建表 SDK** | ★ 強制 |
-| 32 | **禁止以 Hosted App 承載資料庫或 storage** | ★ 強制 |
+| 32 | **資料庫只放平台表或租戶的專屬資料庫；不得以 Hosted App 承載資料庫或 storage** | ★ 強制 |
 | 33 | **每支要上正式的 app 都要有一個「UAT 結論」** | ★ 強制 |
 | 34 | **沿用 AI GO 登入、同時保留自家認證後端的 app，必須做「即時撤權」** | ★ 強制 |
 | 35 | **介面文字預設從簡：不加多餘的副標與說明文字，讓介面自己說話** | 預設原則（Custom／Hosted 皆適用；用戶另有要求時照用戶） |
@@ -445,6 +446,7 @@ if (file) downloadFile(file);
 Hosted App 線（不走 Phase 2–4）：
   任何 `aigo` 指令前 → ✅ hosted-apps.md §3.3 版本閘門（`aigo_cli_check.py` 非零＝瀏覽器登入不可用，先重裝；找不到 `aigo` 時連 token 部署也不行）
   deploy/redeploy → ✅ hosted-apps.md §3.4 部署後驗證閘門（含讀回 `always_on`＝§3.0 決策；未通過不得對外交付）
+  用資料庫前 → ✅ `aigo db status` 查租戶有沒有專屬資料庫，落點照規則 32（hosted-apps.md §7.1、§7.2）
 
 資料操作線（不開發 app）：
   寫入前 → ✅ data-operations.md §3.5 寫入閘門（估影響面 → 備份 → 試一筆 → 用戶確認）
@@ -499,7 +501,7 @@ timeout／連不出去＝raw `httpx` 直連（改 `ctx.http.call`）或 slug 沒
 |------|------|
 | `CONTEXT.md` | ★ 術語表——預設表／自建表兩大類＋四個機制詞（含稱謂對照與禁用詞：舊稱 SaaS 表與外部產品名都不出現） |
 | `references/reference-index.md` | 外部 IDE 與 Builder 共用的參考章節索引：逐檔標示用途、載入時機、入口與資料邊界 |
-| `references/dev-rules.md` | **Phase 3 規則 18–36 的完整版**（資料雙軌分流、自建表命名、app_domain、冪等、排程限制、角色沿用、簽核攔截、分頁排序、時間、租戶網址、資料畫面四態與送出中、builder.access 破口、Hosted 不承載 DB 與外接庫的唯一例外、UAT 結論、即時撤權、介面文字從簡、介面不用 emoji）——主檔只有速查表，動手前讀原文 |
+| `references/dev-rules.md` | **Phase 3 規則 18–36 的完整版**（資料雙軌分流、自建表命名、app_domain、冪等、排程限制、角色沿用、簽核攔截、分頁排序、時間、租戶網址、資料畫面四態與送出中、builder.access 破口、資料庫只放平台表或專屬資料庫、Hosted 不承載 DB、UAT 結論、即時撤權、介面文字從簡、介面不用 emoji）——主檔只有速查表，動手前讀原文 |
 | `references/planning.md`<br>`references/template-workflow.md` | **Phase 1.5 的完整版**：§1.0 四問的理由與選項、計畫十二項逐項展開、閘門七條的理由與踩坑紀錄；**Phase 1.5 §1.0.5 模板盤點與「模板當素材」動線**：查詢端點與 slug 前綴分類、a／b／c 結論、`preview` 取碼與效果清單、效果繫結表、starter 建殼與自行 provision、端點權限表 |
 | `references/environment.md`<br>`references/review-workflow.md` | **Phase 1 的完整版**：租戶網址規則的推導與 401 同形成因、三層模型、`config.json` schema 2 與 `base_url` 三層來源、設定六步、憑證規則；**Phase 0 的完整版**：九步各自打哪個端點、Review 報告要列什麼、哪些情況標「必改」 |
 | `references/custom-app-dev-guide.md` | 核心 API 規格與架構理念；**§6.0 SDK 依模式分流表**、**§29 四條存取通道端點總表（internal／external／匿名／open）**、**§15.1 匿名存取的平台核可三態**、§12 Storage 坑表、**§27 租戶資料存取規則（Auth gate：403 帶 `reason` 的來源）**、§28 冷啟動／常駐（`always_on`）＋**§28.1 Custom 線常駐決策閘（預設關）** |
@@ -511,7 +513,7 @@ timeout／連不出去＝raw `httpx` 直連（改 `ctx.http.call`）或 slug 沒
 | `references/member-admin.md` | **Phase 1.5 第 1.7 項授權架構選型的 SSOT ＋ 成員／角色管理 playbook**：內外人員共用帳號體系的立場、三問與授權架構表、邀請／角色端點與權限、`access_role_ids`（兩條線）、批次邀請流程與四個邊界、Hosted internal 身分取得（header＋members context）、既有系統使用者搬遷、403 解讀 |
 | `references/migration-workflow.md` | **有現存系統要遷入時**：stack 盤點（§2.0，最先做；**四種 stack 形狀**，含「BaaS 為後端、瀏覽器直連」；原雲端拓撲與本機／外部微服務、排程的落點）、產品線判斷的遷入輸入（§2.1）、專案解構、Schema 映射、使用者與登入的落點（§2.4.5）、資料遷移、切換準備（§2.6：外部登記項、寫死的正式資源） |
 | `references/hosted-migration-runbook.md` | **判走 Hosted App 的遷入案的主流程**：先確認真正的正式站、七個階段與通過條件、常駐 PaaS 隱藏假設掃描、UAT 測試資料策略、功能測試順序（模板 `resources/hosted_migration_test_plan_template.md`）、切換當天步驟與回滾、觀察與舊站退場 |
-| `references/supabase-to-dedicated-db.md` | **Hosted App 的資料庫從外接 Supabase 搬到 AI GO 專屬資料庫**：硬限制（目標須為空、5 GiB、需停機）、事前盤點、試跑與停機估算、停止與靜止檢查、匯出／`aigo db import`／綁定／啟動、驗收、回退、踩過的坑 |
+| `references/supabase-to-dedicated-db.md` | **Hosted App 的資料庫從外部 Supabase 搬到 AI GO 專屬資料庫**（新建 App 用專屬資料庫看 `hosted-apps.md` §7.2）：硬限制（目標須為空、5 GiB、需停機）、事前盤點、試跑與停機估算、停止與靜止檢查、匯出／`aigo db import`／綁定／啟動、驗收、回退、踩過的坑 |
 | `references/uat-environment.md` | **規則 33 的做法**：UAT 結論怎麼下、`version-test` 為何不算、鏡像拓撲、`-uat` 命名、獨立資料庫與憑證、clone Hosted 的正式設定窗口與可見度重設、egress／secrets／Open Proxy 引用、只補測試者、驗證表、維運與退場 |
 | `references/verification-details.md` | **要執行驗證時**：四項驗證的完整定義、Phase 5 里程碑 |
 | `references/troubleshooting.md` | **出錯時**：錯誤速查表 |

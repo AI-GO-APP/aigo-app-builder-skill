@@ -1,3 +1,30 @@
+## 1.84.0
+
+### 規則 32 改寫：租戶有專屬資料庫時，Hosted App 自己的資料庫放專屬資料庫
+
+1.83.0 加了「從外接 Supabase 搬到專屬資料庫」的流程，但規則 32 與其他文件仍寫「資料一律進平台表、原 DB 退場」，外接庫只能走平台核准的例外。
+兩邊說法矛盾，agent 會照舊規則把有專屬資料庫的租戶也導去平台表。
+2026-12-04 決定：租戶有專屬資料庫時，Hosted App 自己的資料庫放專屬資料庫；租戶沒有時照舊，業務資料進平台表。
+
+- `references/dev-rules.md` 規則 32 重寫：
+  - 標題改成「資料庫只放平台表或租戶的專屬資料庫；不得以 Hosted App 承載資料庫或 storage」
+  - 三列判斷表：有專屬資料庫 → 放專屬資料庫並綁定（平台注入 `DATABASE_URL`／`DIRECT_URL`）；沒有 → 平台表；Custom App、ERP 模組或其他平台功能要讀的資料 → 不論有沒有都留平台表
+  - 專屬資料庫一租戶一顆、只有專屬節點租戶能開、正式環境由平台開通；資格與時程問平台團隊；授權與 RLS 由租戶負責，直接下的 SQL 不在平台稽核範圍
+  - 外部 Supabase／PostgreSQL 改定位為遷移來源；舊的「租戶級外接 PostgreSQL」例外在租戶有專屬資料庫後由專屬資料庫取代，沒有的租戶在搬走前照原核准條件使用
+  - 保留：不得把資料庫做成 Hosted App、業務資料不放 `/data`、兩個過渡例外
+  - 規則 33：UAT 不得共用正式的專屬資料庫，UAT 要有自己的就要另一個 `-uat` 租戶，問平台團隊
+- `references/hosted-apps.md`：
+  - §7.1 改成「資料去哪裡」的兩步判斷；「不可把 DB 立成 Hosted App」與兩個過渡例外移進 §7.1（原本放在外接 Supabase 那節之後）
+  - 新增 §7.2「租戶的專屬資料庫」：是什麼、誰有、`aigo db status`、綁定、`tenant_database_not_ready`、migration、授權責任、工具、起始規格、UAT
+  - 原 §7.2 改為 §7.3「搬走之前：既有外接 Supabase 的營運注意」，只適用還沒搬走的舊例外
+  - §2、§2.1、§3.4、§4（連線變數不搬、綁定後注入）、§5.1、§7 表、§10 錯誤碼、§11 端點同步更新
+- `CONTEXT.md` 新增「平台表與專屬資料庫」兩個詞；`SKILL.md` 術語提示、規則 32 速查列、Hosted 閘門（用資料庫前先查 `aigo db status`）、參考表同步
+- `references/product-line-decision.md`、`migration-workflow.md`、`hosted-migration-runbook.md`、`uat-environment.md`、`planning.md`、`custom-app-dev-guide.md` §19：拿掉「原 DB 退場」「外接庫例外申請」的說法，改成同一套落點判斷
+- `references/supabase-to-dedicated-db.md` 開頭的「不適用」改成與新規則一致
+- `resources/` 三份模板（專案解構、新建需求盤點、遷入測試計畫）的資料落點欄位同步
+- 新增 eval `evals/scenarios/hosted-db-placement.json`：測 agent 會不會先查專屬資料庫、兩個分支都講對、共用資料留平台表
+- `SKILL.md` 由 521 行變成 523 行
+
 ## 1.83.0
 
 ### 新增 Hosted App 資料庫從外接 Supabase 搬到 AI GO 專屬資料庫的流程

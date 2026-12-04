@@ -45,8 +45,8 @@
    - 決定合併（進同一張 AI GO 表）或分離（各自獨立表）
    - 詳細的決策框架見 `references/custom-app-dev-guide.md` §22
    - 判定走 Hosted App 的系統**也要參與比對**：它若要與其他 App 共用資料，
-     資料就該落在平台側（自建表），由 Hosted App 走 Open Proxy 存取
-     （見 `references/hosted-apps.md` §7.1）
+     資料就該落在平台表（自建表），由 Hosted App 走 Open Proxy 存取
+     （見 `references/hosted-apps.md` §7.1）；只有它自己用的資料，租戶有專屬資料庫時才放專屬資料庫（同檔 §7.2）
 
 4. **AI GO App 規劃**
    - 決定做成幾個 AI GO App（含 Hosted App）
@@ -108,11 +108,10 @@
 > **預設走向是 Hosted App 整搬**（§2.1 問題二已列）。
 >
 > **資料層是待決事項，計畫裡不要先承諾任何一條路**：這一型的資料層需要 BaaS 的 RLS（以 Auth 發的 JWT 判斷權限）、
-> SQL function 與 DB 內排程，而 **`dev-rules.md` 規則 32 的例外明文只限「關聯式 PostgreSQL」，
-> 不含 Auth／Storage／Realtime／Edge Functions／pg_cron** ⇒ 現行例外**不涵蓋**這一型；
-> 例外的「一租戶一顆、服務以 schema 分」粒度在這一型也不成立（BaaS 的 Auth 是 per-project、
-> Data API 必須開、既有 migration 寫死 `public`）。builder 的動作是**把這個落差連同證據
-> 當成平台／PO 的決議事項提出來**，不是自己選一條、也不是改規則 32。
+> SQL function、DB 內排程與瀏覽器直連的 Data API。專屬資料庫的搬遷流程（`supabase-to-dedicated-db.md`）
+> 只處理以連線字串直連、只用 `public` schema 的 App，**用到 Auth、Storage、Realtime、Edge Functions，
+> 或以 `supabase-js`／REST 讀寫的不適用**；平台表也接不住這些機制 ⇒ 規則 32 的兩個落點都**不涵蓋**這一型。
+> builder 的動作是**把這個落差連同證據當成平台／PO 的決議事項提出來**，不是自己選一條、也不是改規則 32。
 > 待決的是**資料層**（RLS、SQL function、DB 內排程、瀏覽器直連）。**登入本身**維持原本的 BaaS Auth 是正當選項
 > （§2.4.5、`member-admin.md` §7.1），不必等這個決議。
 >
@@ -162,7 +161,7 @@
 | 純前端 × 公開 web 資產（官網、電商 storefront） | **Hosted App**（zbpack 任意棧含靜態站、`hosted-apps.md` §9 綁自訂網域）——Custom App 的 `/runtime` 網址＋HashRouter 做不了 SEO 與自有網域，`/pub` 只適合少數公開頁，不承載整個公開站 |
 | 有後端、可改寫 | **Custom App**（後端邏輯改寫成 Server Action）；用戶明確不願重構 → 改判 Hosted App |
 | 有後端、整搬 | **1..n 個 Hosted App**（整套原始碼進容器） |
-| BaaS 為後端、瀏覽器直連 | **Hosted App 整搬**（Custom 重寫要 §2.3 可移植性核對**全部**過，實務上不會過）；**資料層：待平台決議**——規則 32 的例外不涵蓋 Auth／RLS／SQL function／DB 內排程（§2.0 第 4 類）；登入維持原本的 BaaS Auth 不受此限（§2.4.5） |
+| BaaS 為後端、瀏覽器直連 | **Hosted App 整搬**（Custom 重寫要 §2.3 可移植性核對**全部**過，實務上不會過）；**資料層：待平台決議**——規則 32 的兩個落點（平台表、專屬資料庫）都不涵蓋以 BaaS Auth 為基礎的 RLS、瀏覽器直連的 Data API 與 DB 內排程（§2.0 第 4 類）；登入維持原本的 BaaS Auth 不受此限（§2.4.5） |
 
 - stack 形狀給的是**預設值**，最終仍要向用戶確認——特別是「可改寫」與
   「整搬」的邊界：改寫工作量（§2.3 可移植性核對）攤開後用戶不買單，就改判整搬。
@@ -172,14 +171,11 @@
   系統 → Custom App（已進正式環境、有既有程式要搬的 → Hosted App，問題零）；兩邊共用的資料落平台側（自建表；Hosted 走 Open Proxy，
   `hosted-apps.md` §7.1），不因共用而硬併成一個 app。
 - ⚠️ **資料層不參與這個判斷**：不論分到哪條線，DB 與 storage 都**不允許**
-  自立 Hosted App 承載（`dev-rules.md` 規則 32）——table schema 一律落平台
-  預設表／自建表、檔案一律 Storage API（Hosted 線就是 `/open/storage/*`，
-  `hosted-apps.md` §5.2）；Hosted App 的資料層一律改寫 Open Proxy、檔案層改寫
-  `/open/storage`（`hosted-apps.md` §7.1）。「把 Postgres／包了 REST 的 DB
-  搬成一個 Hosted App 給其他 App 打」不是選項。
-  唯一例外見 **dev-rules.md 規則 32**（平台工程師核准並建立的租戶級外接 PostgreSQL；核准紀錄存在才生效）：
-  §2.4 映射做完、逐項確認交易／FK／唯一約束／列鎖／RLS 在平台**做不到也改不掉設計**時才提申請，
-  申請前不得先開庫、不得先切。
+  自立 Hosted App 承載（`dev-rules.md` 規則 32）。檔案一律 Storage API（Hosted 線就是 `/open/storage/*`，
+  `hosted-apps.md` §5.2）。資料落點照規則 32：其他平台功能要讀的落平台預設表／自建表，Hosted App 改寫成 Open Proxy；
+  只有 Hosted App 自己用的資料，租戶有專屬資料庫時放專屬資料庫（`hosted-apps.md` §7.1、§7.2）。
+  「把 Postgres／包了 REST 的 DB 搬成一個 Hosted App 給其他 App 打」不是選項；
+  原系統的外部 Supabase／PostgreSQL 是遷移來源，不是落點，builder 不得自己開外部庫。
 
 **判斷結果**：填入 **app 分配表**（`product-line-decision.md` §7；每個 app 一列：alias、產品線、
 模式、負責的功能群、拆分理由），多系統時同步記入 §1 的全景表。四象限落點與不可逆警示
@@ -306,7 +302,8 @@
 - ID 體系轉換：外部自增 ID / Sheet 行號 → AI GO UUID 的對應方案
 - 遷移後驗證：筆數比對、關鍵欄位抽驗
 - 詳見 `references/custom-app-dev-guide.md` §23
-- Hosted App 線的資料落點與匯入方式（無 `ctx.db` 可用）→ `hosted-apps.md` §7.1
+- Hosted App 線的資料落點與匯入方式（無 `ctx.db` 可用）→ `hosted-apps.md` §7.1；
+  搬進租戶的專屬資料庫（`aigo db import`）→ `supabase-to-dedicated-db.md`
 
 ### 2.6 切換準備：從外面打進來的登記項、寫死的正式資源（★ 切換前必做）
 
@@ -395,4 +392,4 @@ env 沒設的那一刻就靜默退回正式值——沒有錯誤訊息。典型�
 - 遷移策略矩陣、批次匯入範例、ID 體系轉換、驗證 checklist → `custom-app-dev-guide.md` §23
 - 資料抽取路徑、型別降級對照 → `custom-app-dev-guide.md` §23.6／§23.7
 - 映射表模板 → `resources/migration_mapping_template.md`
-- Hosted App 遷入時原 DB 的去向 → `hosted-apps.md` §7.1
+- Hosted App 遷入時資料的落點 → `hosted-apps.md` §7.1、§7.2；從 Supabase／PostgreSQL 搬進專屬資料庫 → `supabase-to-dedicated-db.md`
