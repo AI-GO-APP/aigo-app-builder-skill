@@ -15,7 +15,8 @@
 | 限制 | 內容 |
 |---|---|
 | 先確認有專屬資料庫 | 只有專屬節點租戶有專屬資料庫。正式環境由平台自動開通，租戶不能自己開；免費租戶預設沒有。用 `aigo db status` 看：沒有就先問平台，不要往下做。 |
-| 目標必須是空的 | `aigo db import` 只接受空的資料庫。匯入成功後不能再匯一次；平台沒有清空重來的入口，要重來只能請平台刪掉重開（正式環境要等至少 24 小時）。 |
+| 目標必須是空的 | `aigo db import` 只接受空的資料庫。平台自己的 `aigo_guard` schema 不算在內，`aigo db query` 看到它是正常的。匯入成功後不能再匯一次；平台沒有清空重來的入口，要重來只能關掉再重開：正式環境關掉後至少 24 小時才真正刪除，刪除後至少再過 1 小時才能重開，重開只有平台能做，30 天內最多開 5 次。 |
+| 一個租戶只有一顆 | 租戶的每個 Hosted App 綁定的都是同一顆專屬資料庫，用同樣的 `tenant_app`／`tenant_owner` 身分，App 之間沒有隔離。**要搬兩個以上 App 的資料時，第一次匯入前就要規劃好**：把要搬的資料併成同一份封存檔一次匯入（例如都先還原進本機 PostgreSQL 17 的同一顆庫，再 `pg_dump -Fc` 一次），表名不能重複。第一次匯入後才想搬另一個 App 的資料，`aigo db import` 就不能用了，先問平台。 |
 | 封存檔上限 | 5 GiB。用 `pg_dump -Fc`（有壓縮）。平台也收 tar，但 tar 不壓縮，同一顆庫會大好幾倍，容易超過上限。純 SQL 檔不收。 |
 | 平台只注入兩個變數 | 綁定後平台注入 `DATABASE_URL` 與 `DIRECT_URL`，沒有別的名字。App 讀的是其他名稱的變數時，**要先改程式並部署**，才能切換（§2 第 5 項）。 |
 | Extension 白名單 | 匯入只接受這 12 個：`pgcrypto`、`uuid-ossp`、`citext`、`pg_trgm`、`hstore`、`ltree`、`unaccent`、`btree_gin`、`btree_gist`、`vector`、`pg_bigm`、`pg_stat_statements`。用到其他的要先問平台。 |
@@ -35,9 +36,32 @@
 - `aigo db import`、`aigo db status --operation <id>`、`aigo db query`、`aigo db stats`、Dashboard 資料庫工作台：都要 `system.admin`。
   除了 `stats`，其餘也會拒絕服務帳號（service account），要用成員本人的登入 session。
 - 所有 `aigo db` 指令都只接受 CLI 登入 session：環境變數 `AIGO_DEPLOY_TOKEN` 有設定（即使是空值），或目前的 Profile 存有 Deploy Token 時，都會拒絕執行。
+  Profile 裡的 Deploy Token 還要給部署用時，不要登出那個 Profile，另開一個登入：
+
+  ```bash
+  aigo login --profile db --workspace <租戶子網域>
+  aigo db status --profile db
+  ```
+
+  之後每個 `aigo db` 指令都帶 `--profile db`。`AIGO_DEPLOY_TOKEN` 要先 `unset`。
 - CLI 登入 session 只有 60 分鐘。`aigo db` 指令遇到過期會自動續一次；續不了就要重新 `aigo login`。
 
 ## 2. 事前盤點（不停機，可提前數天做）
+
+**資訊由 agent 代為取得，使用者只填密碼。** 來搬資料的多半不是工程師，不知道盤點要去哪裡看。
+agent 不要列一張「請提供」的清單就停下來等：開始前先跟使用者說一次「我會代為操作 CLI 和你已登入的瀏覽器，
+把需要的資訊拿齊；只有密碼請你自己填」，然後能查的自己查，查完說查到什麼。
+真的要使用者動手時，講清楚去哪一頁、按哪個鈕、貼到哪裡。
+下表的 `--profile db` 是 §1 另開的登入 Profile；沒有另開的，省略這個參數。
+
+| 要什麼 | agent 自己拿 | 使用者要做的 |
+|---|---|---|
+| 哪個 App 連 Supabase | 用 §1 的登入 Profile 跑 `aigo hosted list --profile db`，再對每個 App 呼叫 `GET /api/v1/hosted-apps/{id}/runtime-settings`，**只取環境變數的名稱**（例如 `jq '.env_vars \| keys'`），不要印整個回應：沒標成機密的變數會回明文。不要呼叫 reveal。用 Deploy Token 列只會看到它綁的那一個 App，會漏 | 無 |
+| 專屬資料庫狀態 | `aigo db status --profile db`（§0 第一列） | 第一次要在瀏覽器登入（§1） |
+| Supabase 專案狀態、用量 | 用使用者的瀏覽器開 Supabase Dashboard 的專案首頁。只當參考，最後以第 1–3 項的查詢為準 | 在瀏覽器登入 Supabase |
+| Supabase 主機、使用者、port | Dashboard 上方的 **Connect** → 選 **Session pooler**（port 5432）。直連位址預設走 IPv6，本機常連不上（2026-12 的介面） | 無 |
+| Supabase 資料庫密碼 | 不讀、不印。先建好空的連線資訊檔（§3 第 1 步的 `.supa.env`，權限 600），再給使用者一行指令：從剪貼簿讀連線字串，只把密碼解碼後寫進 `PGPASSWORD`（不加引號，`--env-file` 會把引號當成密碼的一部分），畫面不印密碼。主機與 port 照上一列，不從這串取：App 用的常是 port 6543 | Supabase Dashboard 不顯示密碼。App 原本的連線變數裡通常就有：在 AI GO Dashboard 開這個 App →「環境變數」→ 該變數的眼睛圖示（讀取明文）→ 複製整串，跑 agent 給的指令，不貼進對話。**不要在 Supabase 重設密碼**，正在跑的 App 會斷線 |
+| App 原始碼 | 本機與 repo 找；找不到用 `aigo hosted clone`（第 5 項） | 都找不到時，問最近一次部署這個 App 的人 |
 
 盤點對 Supabase 只執行 SELECT。盤點發現要在來源端改的東西（搬 extension、改 policy 或預設值），是另外的變更：
 會寫進正在運作的正式庫，可能弄壞沒寫 schema 的引用，要先取得 App 負責人同意、在試跑前做完。
@@ -129,6 +153,10 @@
 
      兩個都沒有時要讓 App 啟動失敗，不要退回寫死的預設值。原本的變數名稱只能出現在這一行，
      程式其他地方（ORM 設定檔、migration 指令、排程腳本）要全部改成用這個值。
+   - **改程式要有原始碼，而且要是線上那一版**：本機或 repo 找不到時，可以用 `aigo hosted clone <空目錄> --app <App UUID> --profile db` 從平台下載（要帶 `--app`，不帶的話是用分享連結建副本；要用登入 session，Deploy Token 不行）。
+     平台給的是目前上線部署的原始碼；上線那版沒留原始碼時，給的是最新一份已驗證的，不一定是線上那版。
+     回 404 `source_revision_unavailable` 表示平台上沒有這個 App 可下載的原始碼版本，只能問最近一次部署這個 App 的人。
+     拿到的程式要和線上部署的是同一版，太舊的話改完一部署，會蓋掉線上的新功能。**拿不到原始碼就不能切換**。
    - 綁定時要選連線字串格式：`libpq`（標準 PostgreSQL，node-postgres、psycopg 等）、`prisma`、`prisma-engine`。
      依 App 用的 driver 選。
    - 綁定後 App 以 `tenant_app` 連線（`DATABASE_URL`），需要建表或改結構時用 `tenant_owner`（`DIRECT_URL`）。
@@ -348,4 +376,6 @@ App 名稱：
 - **用 `aigo db query` 數大表**：超過 60 秒預算逾時。改用匯入報告的逐表列數（見 §5 第 7 步）。
 - **指令裡的 `!`**：zsh 會把 `!~` 這類字元當成歷史展開，SQL 被改掉。寫成不含 `!` 的形式（例如 `NOT LIKE`），
   或把 SQL 放進檔案用 `--file`。
+- **App 讀的變數名稱不同、原始碼又找不到**：盤點與試跑都做完了，切換卡在改不了程式（§2 第 5 項）。盤點時先確認拿得到原始碼。
+- **Profile 存著 Deploy Token**：`aigo db status` 直接被拒。另開一個 Profile 登入（§1），不要登出原本那個，否則部署要重新設 token。
 - **CLI session 過期**：匯入跑到一半 session 過期不影響匯入本身；之後的指令自動續期失敗時要重新登入。

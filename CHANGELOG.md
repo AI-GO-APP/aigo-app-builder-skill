@@ -1,3 +1,17 @@
+## 1.84.1
+
+### 專屬資料庫搬遷：補上第二個搬遷案的缺口
+
+2026-12-04 用全新 session 扮演第一次搬遷的租戶，照 `references/supabase-to-dedicated-db.md` 走到試跑完成，找到文件沒寫、agent 只能自己推的地方；使用者也指出租戶不會知道去哪裡看。
+
+- §0：
+  - 「目標必須是空的」：平台的 `aigo_guard` schema 不算在內；重開的等待改寫清楚：正式環境關掉後至少 24 小時才刪除，刪除後至少再 1 小時才能重開，重開只有平台能做，30 天內最多 5 次
+  - 新增「一個租戶只有一顆」：所有 Hosted App 綁同一顆、同樣身分；要搬兩個以上 App 的資料，第一次匯入前就要併成同一份封存檔；盤點 App 要用登入 Profile，Deploy Token 只列得到它綁的那一個
+- §2 開頭新增「資訊由 agent 代為取得，使用者只填密碼」：搬資料的多半不是工程師，agent 先說明會代為操作 CLI 與使用者已登入的瀏覽器，自己查齊；逐項寫出從哪裡拿（環境變數名稱、Supabase Dashboard 的 Connect／Session pooler、密碼從 App 原本的連線變數複製，不在 Supabase 重設）
+- §1：Profile 存著 Deploy Token 時，另開 Profile 登入的指令（`aigo login --profile db --workspace <租戶子網域>`）
+- §2 第 5 項：改程式要有線上那一版的原始碼；`aigo hosted clone <空目錄> --app <App UUID> --profile db` 下載（要登入 session；給的是上線部署那版，沒留原始碼時給最新一份已驗證的），404 `source_revision_unavailable` 表示平台上沒有可下載的版本；拿不到原始碼就不能切換
+- §9：補兩個坑（原始碼找不到、Profile 存著 Deploy Token）
+
 ## 1.84.0
 
 ### 規則 32 改寫：租戶有專屬資料庫時，Hosted App 自己的資料庫放專屬資料庫
