@@ -1,13 +1,18 @@
 ## 1.84.3
 
-### 專屬資料庫搬遷：重跑第二個搬遷案的模擬，補上四個缺口
+### 專屬資料庫搬遷：重跑第二個搬遷案的模擬，補上九個缺口
 
-2026-12-04 再用全新 session 扮演第二個搬遷案的租戶重跑一次，照 `references/supabase-to-dedicated-db.md` 走到「等開發者改程式」為止。以下四處是文件沒寫、agent 只能自己推，或要去問平台的地方。
+2026-12-04 再用全新 session 扮演第二個搬遷案的租戶重跑一次，照 `references/supabase-to-dedicated-db.md` 走到「等開發者改程式」為止，之後又寫完切換手冊。以下九處是文件沒寫、寫錯，agent 只能自己推，或要去問平台的地方。
 
 - §2 第 5 項：原本寫「原本的變數名稱只能出現在這一行，migration 指令也改用這個值」，照做的話 migration 會在切換後以 `tenant_app` 跑，而 `tenant_app` 不是表的擁有者，`ALTER TABLE` 會被拒。改成 migration 另寫一行，備援讀 `DIRECT_URL`，附 Node.js、Python 範例與 Prisma 的做法
 - §2 第 5 項：`source_revision_unavailable` 補上原因（正式環境 2026-12-03（含）以前的部署、或目錄沒有 `.aigo/hosted.json` 的部署，平台都沒存原始碼）與補救方式：請部署的人在線上那一版的目錄，用 aigo CLI 0.13.0 以上跑一次 `aigo hosted deploy --app <App UUID>`，部署前取得 App 負責人同意，之後都在同一個目錄部署
 - §2 第 6 項、§0、§9：專屬資料庫不能從平台外用 PostgreSQL 連線直連。在平台外直連 Supabase 的程式要在切換前改成呼叫 App 的 API，或改寫成 Hosted App（各自綁定）；REST 入口要成員本人登入，不能給機器上的服務用
 - §2 第 7 項：寫明 `aigo hosted deploy` 不送也不改環境變數，要查的是 CI、部署腳本，以及會被一起打包的 `.env` 類檔案與 Dockerfile 的 `ENV`
+- §3 第 3 項：本機演練改成以 `tenant_owner` 身分還原（`--role=tenant_owner`），容器照起始規格限制（2 vCPU、1 GiB），補回平台匯入後會有的授權，並加上用 `tenant_owner` 試跑第 8 步 SQL 的指令。原本的做法試跑不了第 8 步，自己改擁有者會碰到 `cannot change owner of sequence`
+- §3 第 4 項、§2 第 1 項：停機估算原本寫「用索引數估」、每個索引 42–80 秒。這個數字是一張大表量到的，模擬中約 270 個索引大多在小表上，照算就估成 3–6 小時。改成「建索引的時間看表多大」：本機還原時間是下限，只有大表才另用索引數核對，並約定超時回退；盤點加上每張表的大小
+- §5 第 11 步、§1：寫明綁定要能管理這個 App（建立者、協作者或 `system.admin`），並要有 `hosted_apps.deploy` 與 `system.tenant_settings`（`system.admin` 等於都有），以及怎麼用 `GET /api/v1/auth/me` 先查
+- §6：「`tenant_app` 對每張表都有讀寫權」附上逐項檢查的查詢（含 sequence 與 view），並寫明 `has_table_privilege` 一次列多個權限時只要有其中一個就回 true
+- §6：App 啟動時的 migration 新建 function 後 `PUBLIC` 又會有 `EXECUTE`，寫明怎麼再跑一次 REVOKE（Dashboard 要換新版本號）；授權檢查要用 `aigo db query`（`tenant_owner`），用 `tenant_app` 查會看不到授權而誤判為 0 筆
 
 ## 1.84.2
 
