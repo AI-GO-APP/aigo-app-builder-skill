@@ -77,7 +77,8 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
    存在不代表有在用，要看裡面有沒有資料：`auth.users` 與 `storage.objects` 的列數、`pg_publication_tables`
    （Realtime）、有沒有外鍵從 `public` 指到其他 schema。任何一項不是 0 就屬於「不適用」，先停下來。
 4. **RLS 與角色**。專屬資料庫也有 `anon`、`authenticated`、`service_role` 三個角色，但都不能登入，
-   只是讓匯入時給它們的授權與 policy 有對象可掛（§5 第 8 步）。App 改以 `tenant_app` 連線，它不是表的擁有者，
+   主要是讓匯入時給它們的授權與 policy 有對象可掛（§5 第 8 步）。例外是 `authenticated`：
+   專屬資料庫的 REST 入口開啟後，用這個角色讀寫資料。App 改以 `tenant_app` 連線，它不是表的擁有者，
    所以 **RLS 開著的表會對它生效**。先查現況：
 
    ```sql
@@ -89,6 +90,9 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 
    - **RLS 開著但 0 條 policy**（Supabase 上很常見：App 用擁有者身分連線，RLS 只是擋 Data API）：
      搬過去後 `tenant_app` 每張這種表都讀到 0 列，而且不會報錯。要在啟動前處理（§5 第 8 步）。
+     專屬資料庫支援 RLS：`tenant_app` 不能略過 RLS，policy 對它照常生效。
+     `tenant_owner` 是表的擁有者，不受 RLS 限制，所以走 `DIRECT_URL` 的連線不會被 policy 擋。
+     這裡是要做選擇，不是平台不讓租戶用 RLS。跟使用者說明時兩個選項都要講（§5 第 8 步），不要只問「要不要關掉」。
    - **RLS 開著且有 policy**：policy 會照原樣搬過去，但多半寫給 `authenticated` 等角色，對 `tenant_app` 不成立。
      要先改 App 或改 policy。
    - **引用專屬資料庫沒有的東西**：專屬資料庫沒有 Supabase 的 `auth`、`storage` 等 schema，也只有
@@ -320,8 +324,30 @@ App 名稱：
    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO tenant_app;
    ```
 
-   §2 第 4 項查到「RLS 開著但 0 條 policy」的表，在這一步決定：關掉 RLS（`ALTER TABLE … DISABLE ROW LEVEL SECURITY`），
-   或補上給 `tenant_app` 的 policy。關掉 RLS 等於存取控制全交給 App，要使用者明確同意。
+   §2 第 4 項查到「RLS 開著但 0 條 policy」的表，在這一步決定怎麼處理。專屬資料庫支援 RLS（對 `tenant_app` 生效），
+   兩個做法都可以，由使用者選。跟不是工程師的使用者說明時，兩個都講，各自講清楚後果：
+
+   | 做法 | 結果 | 適合 |
+   |---|---|---|
+   | **關掉 RLS** | 行為和現在一樣：App 現在用擁有者身分連線，這些表的 RLS 本來就沒有作用。之後誰能看哪些資料完全由 App 決定 | App 現在用擁有者身分連線、也沒打算讓資料庫替它擋資料。這種情況建議選這個 |
+   | **保留 RLS，補 policy** | 資料庫按 policy 替 App 擋資料。要寫給 `tenant_app` 的 policy，App 每個請求都要告訴資料庫目前是哪個使用者：在交易裡執行 `set_config('app.user_id', <使用者>, true)`（`true` 表示只在這個交易有效；用 `false` 會留在連線池的連線上，下一個請求會變成上一個使用者），policy 用 `current_setting('app.user_id', true)` 比對。`tenant_owner` 不受 policy 限制 | 本來就需要資料庫層的資料列權限。工作量大，要改 App |
+
+   選關掉的話，同一段 SQL 也要撤掉匯入帶進來給 Supabase 三個角色的授權。
+   App 不用這三個角色，但專屬資料庫的 REST 入口用 `authenticated`：RLS 關掉後還留著這些授權，
+   日後把 `public` 開放給 REST 入口時，這些表的每一列都讀得到。撤掉後 REST 入口直接讀不到這些表，日後要用時再針對它設計授權。
+   function 的 `EXECUTE` 預設授給 `PUBLIC`，所以要連 `PUBLIC` 一起撤；`tenant_app` 在上面已經另外授權，不受影響：
+
+   ```sql
+   ALTER TABLE public.<表> DISABLE ROW LEVEL SECURITY;   -- 每張「RLS 開著但 0 條 policy」的表各一行
+   REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated, service_role;
+   REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated, service_role;
+   REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated, service_role;
+   ```
+
+   這段只撤現有的 function。之後新建的 function 照 PostgreSQL 預設又會授 `EXECUTE` 給 `PUBLIC`，
+   要開放 REST 入口前再檢查一次。
+
+   選哪一個都要使用者明確同意。關掉 RLS 等於存取控制全交給 App。
    之後新建的表不用再授權：`tenant_owner` 建的物件預設就會給 `tenant_app`。
 9. **再確認一次靜止**：§4 第 4 步的數字必須和匯出前相同。
 10. **拿掉環境變數**：從 App 的環境變數刪除 §2 第 5 項找到的所有資料庫連線變數。
@@ -338,10 +364,11 @@ App 名稱：
 
 - [ ] App 首頁與登入頁正常；啟動 log 沒有資料庫錯誤。
 - [ ] 表數與權限（`aigo db query`）：`public` 的表數正確；`tenant_app` 對每張表都有讀寫權。
-      `anon`、`authenticated`、`service_role` 的授權會有（從 Supabase 帶過來的），這三個角色不能登入，
-      不影響 App；要清掉的話在第 8 步一起 `REVOKE`，不是必要。
+      保留 RLS 的，`anon`、`authenticated`、`service_role` 會留著從 Supabase 帶過來的授權，不影響 App。
 - [ ] RLS 狀態符合第 8 步的決定；挑一張原本「RLS 開著、0 條 policy」的表，確認 App 真的讀得到資料
       （讀到 0 列不會報錯，只看 log 看不出來）。
+- [ ] 選了關掉 RLS 的：`information_schema.role_table_grants` 裡 `anon`、`authenticated`、`service_role` 對 `public` 的表授權是 0 筆；
+      `information_schema.role_routine_grants` 裡這三個角色與 `PUBLIC` 對 `public` 的 function 授權也是 0 筆。
 - [ ] 連線數：`pg_stat_activity` 依角色計數，沒有超過上限。
 - [ ] 排程：等一輪排程跑完並成功。實測啟動當下有一筆排程失敗、下一輪成功（原因沒查），所以要看到第二輪。
 - [ ] Supabase 那邊：§4 的靜止數字仍然沒變，而且沒有來自 App 的連線。**數字有變表示還有東西在寫舊庫**，

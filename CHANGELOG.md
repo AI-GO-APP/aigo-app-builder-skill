@@ -1,3 +1,15 @@
+## 1.84.2
+
+### 專屬資料庫搬遷：「RLS 開著但 0 條 policy」改成兩個選項並列
+
+模擬租戶的搬遷中，agent 只問使用者「要不要把 RLS 關掉」，讀起來像專屬資料庫不讓租戶用 RLS。專屬資料庫其實支援 RLS：`tenant_app` 不能略過 RLS；`tenant_owner` 是表的擁有者，不受 RLS 限制。
+
+- `references/supabase-to-dedicated-db.md`：
+  - §2 第 4 項：寫明專屬資料庫支援 RLS（對 `tenant_app` 生效、`tenant_owner` 不受限），這裡是選擇；說明時兩個選項都要講；`authenticated` 是專屬資料庫 REST 入口用的角色
+  - §5 第 8 步：兩個做法並列成表（關掉 RLS／保留 RLS 補 policy），寫出各自的結果與適合情況；App 現在用擁有者身分連線時建議關掉；補 policy 的身分傳遞改用交易內的 `set_config(…, true)` 與 `current_setting(…, true)`
+  - §5 第 8 步：選關掉的話，同一段 SQL 撤掉匯入帶進來給 `anon`、`authenticated`、`service_role` 的表與 sequence 授權，以及 function 的 `EXECUTE`（含 `PUBLIC`），否則日後開 REST 入口會讀得到全部資料
+  - §6 驗收：加一項，選了關掉 RLS 的要確認這三個角色的表授權是 0 筆；原本「不是必要」的說法改成只適用保留 RLS 的情況
+
 ## 1.84.1
 
 ### 專屬資料庫搬遷：補上第二個搬遷案的缺口
