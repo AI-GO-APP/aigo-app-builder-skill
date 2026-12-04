@@ -8,7 +8,7 @@
 > 這份只搬 `public` schema 的資料，那些功能要另外處理（檢查方式見 §2 第 3 項）。
 >
 > **來源**：2026-12-03～04 一個正式租戶的實際切換（48 張表、956 萬列、封存檔 2.1 GiB，停機 84 分鐘）
-> 與之前的 UAT 演練；2026-12-04 由第二個搬遷案對照後補上缺口。標「實測」的數字出自第一次切換，換一顆庫會不同。
+> 與之前的 UAT 演練；2026-12-04 由第二個搬遷案對照後補上缺口，同日重跑一次第二個搬遷案的模擬再補，§3 第 4 項的小表數字另有一次本機測試。標「實測」的數字出自第一次切換，換一顆庫會不同。
 
 ## 0. 先知道的硬限制
 
@@ -25,12 +25,13 @@
 | 需要停機 | 匯出前 App 必須完全停止，直到在專屬資料庫上啟動為止。 |
 | 匯入不能取消 | 送出後只能等它成功或失敗。失敗會整筆回滾，庫仍是空的，可以重跑。 |
 | 唯讀查詢有時間預算 | `aigo db query` 一次呼叫總共 60 秒。大表 `count(*)` 會逾時，核對列數要用匯入報告（§5 第 7 步）。 |
+| 只有平台內連得到 | 專屬資料庫沒有對外位址，平台外的程式不能用 PostgreSQL 連線直連。現在從平台外直連 Supabase 的程式，切換前要改寫（做法見 §2 第 6 項）。 |
 | 連線字串是機密 | Supabase 連線字串只放在本機檔案（權限 600），不貼進對話、票、commit。專屬資料庫的連線字串由平台注入，租戶拿不到也不需要。 |
 
 ## 1. 角色與權限
 
 - 停止／啟動 App：App 建立者或有 `system.admin` 的成員，用登入 session（Deploy Token 會被拒）。
-- 綁定資料庫：另需 `system.tenant_settings`。
+- 綁定資料庫：要能管理這個 App（建立者、協作者或有 `system.admin`），另需 `hosted_apps.deploy` 與 `system.tenant_settings`；有 `system.admin` 就等於都有（§5 第 11 步）。
 - `aigo db status`（不帶參數）：能用 Builder 的成員都可以看資料庫狀態（只印狀態，不印規格）。它接著查的「最近一次匯入匯出」要
   `system.admin`：沒有這個權限時，會先印出狀態，最後再報權限錯誤。
 - `aigo db import`、`aigo db status --operation <id>`、`aigo db query`、`aigo db stats`、Dashboard 資料庫工作台：都要 `system.admin`。
@@ -66,8 +67,8 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 盤點對 Supabase 只執行 SELECT。盤點發現要在來源端改的東西（搬 extension、改 policy 或預設值），是另外的變更：
 會寫進正在運作的正式庫，可能弄壞沒寫 schema 的引用，要先取得 App 負責人同意、在試跑前做完。
 
-1. **大小與表數**：`pg_database_size`、`public` 的表數、各表列數估計、**每張表的索引數**。
-   索引數決定匯入時間（§5）。
+1. **大小與表數**：`pg_database_size`、`public` 的表數、各表列數估計、**每張表的大小（`pg_total_relation_size`）與索引數**。
+   匯入時間主要看大表與大表上的索引數（§3 第 4 項）。
 2. **Extension**：`SELECT extname, extnamespace::regnamespace FROM pg_extension`。專屬資料庫的 extension 由平台在開通時裝在
    `extensions` schema，匯入不會替你安裝。來源的 extension 裝在 `public`（`extnamespace` 是 `public`）時，`public` 的表會
    引用 `public.<型別或函式>`，依 PostgreSQL 的規則匯入會失敗（推論，沒有實跑過）：先在來源端搬到 `extensions` schema，或請平台確認做法。
@@ -155,20 +156,58 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
          raise RuntimeError("no database url")
      ```
 
-     兩個都沒有時要讓 App 啟動失敗，不要退回寫死的預設值。原本的變數名稱只能出現在這一行，
-     程式其他地方（ORM 設定檔、migration 指令、排程腳本）要全部改成用這個值。
+     兩個都沒有時要讓 App 啟動失敗，不要退回寫死的預設值。原本的變數名稱只出現在讀連線的地方，
+     程式其他地方（ORM 設定檔、排程腳本）都改用讀出來的值。
+
+     **建表、改結構的 migration 不能用這個值**，要另寫一行，備援改讀 `DIRECT_URL`：
+
+     ```js
+     // Node.js：只給 migration 用
+     const migrationUrl = process.env.MYAPP_DATABASE_URL || process.env.DIRECT_URL;
+     if (!migrationUrl) throw new Error("no migration database url");
+     ```
+
+     ```python
+     # Python：只給 migration 用
+     migration_url = os.environ.get("MYAPP_DATABASE_URL") or os.environ.get("DIRECT_URL")
+     if not migration_url:
+         raise RuntimeError("no migration database url")
+     ```
+
+     Prisma 的 `schema.prisma` 寫不出備援：在啟動腳本裡照同樣順序把值設進 Prisma 讀的變數，再跑 `prisma migrate deploy`。
+
+     綁定後 `DATABASE_URL` 是 `tenant_app`，它不是表的擁有者，也不屬於 `tenant_owner`，
+     用它跑 `ALTER TABLE` 會被拒。只用一個備援的話，切換前看不出問題，切換後第一次開機跑 migration 才失敗。
    - **改程式要有原始碼，而且要是線上那一版**：本機或 repo 找不到時，可以用 `aigo hosted clone <空目錄> --app <App UUID> --profile db` 從平台下載（要帶 `--app`，不帶的話是用分享連結建副本；要用登入 session，Deploy Token 不行）。
      平台給的是目前上線部署的原始碼；上線那版沒留原始碼時，給的是最新一份已驗證的，不一定是線上那版。
      回 404 `source_revision_unavailable` 表示平台上沒有這個 App 可下載的原始碼版本，只能問最近一次部署這個 App 的人。
+     原因是部署時平台沒存原始碼：正式環境 2026-12-03（含）以前的部署都沒有；之後的部署，目錄裡沒有
+     `.aigo/hosted.json` 時也只上傳打包檔。
+     補救：請部署的人在線上那一版的原始碼目錄，用 aigo CLI 0.13.0 以上跑一次
+     `aigo hosted deploy --app <App UUID>`（原本部署用的登入或這個 App 的 Deploy Token 都可以）。
+     這次部署會把原始碼存上平台，之後就 clone 得到。注意三件事：
+     - 這是一次正式部署，會讓那個目錄的內容上線：目錄必須就是線上那一版，部署前先取得 App 負責人同意。
+     - 目錄已經綁了別的 App（有 `.aigo/hosted.json`）會被拒，換一個乾淨的目錄。
+     - 之後的部署都要在這個目錄做（或照樣帶 `--app`）。換回沒有 `.aigo/hosted.json` 的目錄或 CI 部署，
+       線上那版又沒有原始碼，clone 拿到的會是比線上舊的版本。
+
      拿到的程式要和線上部署的是同一版，太舊的話改完一部署，會蓋掉線上的新功能。**拿不到原始碼就不能切換**。
    - 綁定時要選連線字串格式：`libpq`（標準 PostgreSQL，node-postgres、psycopg 等）、`prisma`、`prisma-engine`。
      依 App 用的 driver 選。
-   - 綁定後 App 以 `tenant_app` 連線（`DATABASE_URL`），需要建表或改結構時用 `tenant_owner`（`DIRECT_URL`）。
-     App 開機會跑 DDL 的，要確認它在有 `DIRECT_URL` 時用那一條。
+   - 綁定後 App 以 `tenant_app` 連線（`DATABASE_URL`），建表或改結構用 `tenant_owner`（`DIRECT_URL`）。
+     App 開機會跑 DDL 的，照上面 migration 那一行處理。
    - 連線數：預設上限 `tenant_app` 60、`tenant_owner` 10。App 份數 × 每份連線池大小不能超過。
 6. **誰在寫這顆 Supabase**：App 本身、排程、外部 webhook、直接連 Supabase 的工具或本機腳本。
    停 App 只擋得住經過 App 的寫入，其餘要各自停。
-7. **部署流程會不會重設環境變數**：CI 或部署腳本若每次都寫 `DATABASE_URL`，搬完後會把舊值帶回來。先拿掉。
+   **專屬資料庫不能從平台外用 PostgreSQL 連線直連**：它沒有對外位址，也沒有外部帳號或 IP 白名單可以申請。
+   所以在平台外直連 Supabase 的程式（公司機器上的服務、排程、本機腳本），切換後就連不到。
+   這些要在切換前改成呼叫 App 的 API，或改寫成 Hosted App 跑在平台上：新的 App 也要各自綁定（§5 第 11 步），
+   綁到的是同一顆。專屬資料庫的 REST 入口要成員本人登入，不能給機器上的服務用。
+   沒改完不能切換。要一台一台問清楚，漏掉一台還在寫 Supabase 的機器，它寫的資料就不會進專屬資料庫。
+7. **部署流程會不會重設環境變數**：`aigo hosted deploy` 不送也不改環境變數，部署用的是後台當下存的設定。
+   要查的是 CI 或部署腳本有沒有另外寫環境變數：若每次都寫 `DATABASE_URL`，搬完後會把舊值帶回來。先拿掉。
+   也要查部署目錄（含 clone 下來的原始碼）裡的 `.env`、`.env.production` 這類檔案與 Dockerfile 的 `ENV`：
+   部署會把它們一起打包。裡面有資料庫連線的先刪掉再部署，否則切換時刪了平台上的變數，App 仍會照檔案連回 Supabase。
 
 盤點結果有任何一項不確定，先停下來問，不要帶著進切換。
 
@@ -235,39 +274,64 @@ App 名稱：
 3. **還原演練：至少要有一種，兩種都沒做就不切換。**
    - **有 UAT**：在 UAT 完整演練一次 §4 到 §6，包含「停止 → 拿掉變數 → 綁定 → 啟動」。
      UAT 也要先有專屬資料庫，開通要請平台做。
-   - **沒有 UAT（一般租戶都沒有）**：在本機 PostgreSQL 17 還原試跑的封存檔。目的有三：確認封存檔還原得起來、
-     量還原時間、親眼看到「RLS 開著但 0 條 policy」的表讓非擁有者讀到 0 列。容器不對外開 port：
+   - **沒有 UAT（一般租戶都沒有）**：在本機 PostgreSQL 17 還原試跑的封存檔。目的有四：確認封存檔還原得起來、
+     量還原時間、親眼看到「RLS 開著但 0 條 policy」的表讓非擁有者讀到 0 列，並試跑 §5 第 8 步的 SQL。容器不對外開 port：
 
      ```bash
-     docker run -d --name cutover-rehearsal -e POSTGRES_HOST_AUTH_METHOD=trust -v "$HOME/db-cutover:/work" postgres:17
-     docker exec cutover-rehearsal psql -U postgres -c "CREATE ROLE tenant_app NOLOGIN; CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;" -c "CREATE DATABASE rehearsal;"
+     docker run -d --name cutover-rehearsal --cpus=2 --memory=1g -e POSTGRES_HOST_AUTH_METHOD=trust -v "$HOME/db-cutover:/work" postgres:17
+     docker exec cutover-rehearsal psql -U postgres -c "CREATE ROLE tenant_owner NOLOGIN; CREATE ROLE tenant_app NOLOGIN; CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;" -c "CREATE DATABASE rehearsal;" -c "GRANT CREATE ON DATABASE rehearsal TO tenant_owner;"
      docker exec cutover-rehearsal psql -U postgres -d rehearsal -c "DROP SCHEMA public;"
-     time docker exec cutover-rehearsal pg_restore -U postgres -d rehearsal --no-owner --no-privileges --exit-on-error /work/trial.dump
-     docker exec cutover-rehearsal psql -U postgres -d rehearsal -c "GRANT USAGE ON SCHEMA public TO tenant_app;"
+     time docker exec cutover-rehearsal pg_restore -U postgres -d rehearsal --role=tenant_owner --no-owner --no-privileges --exit-on-error /work/trial.dump
+     docker exec cutover-rehearsal psql -U postgres -d rehearsal -c "SET ROLE tenant_owner" -c "GRANT USAGE ON SCHEMA public TO PUBLIC; GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role; GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;"
      ```
 
      容器剛啟動的幾秒內 `psql` 可能連不上，等一下再跑。先刪掉空的 `public` 是因為封存檔裡自帶 `CREATE SCHEMA public`。
-     本機用 `--no-privileges` 跳過授權，所以跟平台匯入的授權結果不同；這裡只驗還原與 RLS，授權看 §5 第 8 步。
+     - `--role=tenant_owner` 讓還原出來的東西都屬於 `tenant_owner`，跟平台匯入的結果一樣，第 8 步的 SQL 才能用同一個身分試跑。
+     - `--cpus=2 --memory=1g` 是照專屬資料庫的起始規格（db.t4g.micro，2 vCPU、1 GiB 記憶體）限制容器，量到的還原時間給第 4 項用。
+     - 最後一行補回平台匯入後大致會有的授權：所有角色都能用 `public` schema，Supabase 三個角色對每張表與 sequence 都有授權。
+       本機用 `--no-privileges` 還原，這些授權要自己補；實際帶進來的授權以 Supabase 上的為準。
 
      - 還原報 `schema "extensions" does not exist` 或找不到函式：Supabase 把 extension 放在 `extensions` schema，
-       `-n public` 的封存檔不含它們。把 `rehearsal` 資料庫刪掉重建（`DROP DATABASE`、`CREATE DATABASE` 各用一個 `-c`），
-       `DROP SCHEMA public` 時一起跑 `CREATE SCHEMA extensions; CREATE EXTENSION <名稱> SCHEMA extensions;`，再還原一次。
+       `-n public` 的封存檔不含它們。把 `rehearsal` 資料庫刪掉重建（`DROP DATABASE`、`CREATE DATABASE`、
+       `GRANT CREATE ON DATABASE rehearsal TO tenant_owner` 各用一個 `-c`），
+       `DROP SCHEMA public` 時一起跑 `CREATE SCHEMA extensions AUTHORIZATION tenant_owner; CREATE EXTENSION <名稱> SCHEMA extensions;`，
+       再還原一次。名稱有 `-` 的要加雙引號，寫在 `-c "..."` 裡是 `\"uuid-ossp\"`。
        用到的 extension 要確認在 §0 白名單內，並寫進 §2.2 清單第 4 項。`postgres:17` 映像檔沒有 `vector` 與 `pg_bigm`：
        用到 `vector` 改用 `pgvector/pgvector:pg17` 映像檔；用到 `pg_bigm` 的，本機演練做不了，要走 UAT。
-     - 本機是以超級使用者還原，而且有 `postgres` 角色，所以 §2 第 4 項「引用專屬資料庫沒有的東西」在本機**不一定會失敗**。
+     - 本機有 `postgres` 角色，裝得到的 extension 也可能跟專屬資料庫不同，所以 §2 第 4 項「引用專屬資料庫沒有的東西」在本機**不一定會失敗**。
        那一項以該處的查詢為準。
      - 表數：`SELECT count(*) FROM pg_tables WHERE schemaname = 'public'` 要等於盤點的表數。
      - RLS：挑一張盤點時「RLS 開著、0 條 policy」的表，先 `GRANT SELECT ON public.<表> TO tenant_app;`，再
        `SET ROLE tenant_app; SELECT count(*) FROM public.<表>;`，應該是 0。照 §5 第 8 步的決定處理後再查一次，要等於原本列數。
-     - 本機的還原時間只能當**下限**：專屬資料庫起始是最小機型，通常比本機慢。估停機時間時要再加寬（第 4 項）。
+     - 試跑第 8 步：把要用的 SQL 存成 `$HOME/db-cutover/step8.sql`，用 `tenant_owner` 身分在一個交易裡跑：
+
+       ```bash
+       docker exec cutover-rehearsal psql -U postgres -d rehearsal -v ON_ERROR_STOP=1 -1 -c "SET ROLE tenant_owner" -f /work/step8.sql
+       ```
+
+       跑完用 §6 的檢查核對：`tenant_app` 權限的查詢直接跑；`information_schema` 那兩項要先 `SET ROLE tenant_owner`（原因見 §6）。不要用 `ALTER ... OWNER` 自己改擁有者來模擬：
+       跟表綁在一起的 sequence 不能單獨改擁有者，會報 `cannot change owner of sequence`。
+     - 本機的還原時間只能當**下限**：就算限制了 CPU 與記憶體，本機的磁碟與單核速度通常仍比起始機型快。估停機時間時要再加寬（第 4 項）。
      - 做完 `docker rm -f cutover-rehearsal`，裡面是真實資料。
    - 手上沒有資料庫密碼時，`supabase db dump` 可以先拿到純 SQL 檔來看結構與估大小；純 SQL 檔不能拿來匯入，
      也不能拿來做上面的還原演練。
 4. **估停機時間**＝停止等待（最多 15 分鐘）＋匯出＋上傳與匯入＋啟動與驗收。
-   匯入時間主要花在建索引：實測一張 62 個索引的大表，每個索引 42–80 秒，光這張就 40 多分鐘；
-   整體 2.1 GiB 匯入 54 分鐘，匯出只要 6 分鐘。**用索引數估，不要用檔案大小估。**
-   這個估法只有一個案例：資料集中在少數幾張大表、或有很大的 TOAST 欄位時不一定準。有 UAT 演練就以 UAT 量到的為準；只有本機還原時，取「本機還原時間」與「索引數估法」
-   兩者較大的，再留餘裕。
+   匯入時間主要花在建索引。建一個索引要掃過整張表再排序，所以花多久看**那張表多大**，不是看索引有幾個：
+   - 實測（第一次切換）：一張 62 個索引的大表，每個索引 42–80 秒，光這張就 40 多分鐘；整體 2.1 GiB 匯入 54 分鐘，匯出只要 6 分鐘。
+     那張表的大小沒有記錄。
+   - 小表：本文件作者在本機照第 3 項的起始規格限制測過 1 張 100 萬列、1 個索引的表，加上 60 張各 1 萬列、共 268 個索引的表，
+     整段還原約 1.5 秒。這個數字不能直接拿來估，但可以看出小表的索引不能套用每個 42–80 秒。
+     把 42–80 秒乘上全部的索引數，會把小表也當成大表，估出好幾個小時。
+
+   估法：
+   - 有 UAT 演練就以 UAT 量到的為準。
+   - 只有本機還原時，本機量到的還原時間是**下限**，不能直接當停機時間。專屬資料庫還會慢在這些地方：起始機型是可累積
+     CPU 點數的機型，2 vCPU 不保證一直跑滿；平台的匯入在一個交易裡跑，最後還會逐表數列數核對。
+   - 照 §2 第 1 項的大小排序，最大的幾張表跟其他表差好幾倍、而且索引很多的，另外用「這幾張表的索引數 × 42–80 秒」核對，
+     取兩者較大的。
+   - 沒有足夠的案例算出固定倍數。跟使用者說時講清楚是估計，預留的停機時段要比估計寬，並事先約好：
+     超過預留時段還沒匯入完，就照 §7 回退。
+   - 不要用檔案大小估。
 
 試跑的封存檔含真實資料，用完就刪。
 
@@ -357,18 +421,46 @@ App 名稱：
 11. **綁定專屬資料庫**：Dashboard 選連線格式（§2 第 5 項），或
     `PUT /api/v1/hosted-apps/{id}/database-binding`，body `{"url_shape":"libpq"}`。
     回 `tenant_database_not_ready` 表示匯入作業還在收尾，等一下再試。
+    綁定的帳號要同時符合兩件事，否則會被拒：
+    - 權限：`hosted_apps.deploy` 與 `system.tenant_settings`。有 `system.admin` 就等於兩個都有（擁有者角色只列這一個）。
+    - 能管理這個 App：App 的建立者、協作者，或有 `system.admin`。不符合時回 404「Hosted App 不存在」，不是權限錯誤。
+
+    切換前先查：用同一個登入身分呼叫 `GET /api/v1/auth/me`，回應的 `permissions` 有 `system.admin`，或兩個權限都有，權限就夠了。
+    權限不夠，或不是這個 App 的建立者、協作者，請租戶的管理員處理，或改由符合的人綁定。
     第 10、11 步要連著做，中間 App 必須維持停止。
 12. **啟動 App**。等新版本就緒。此時外部呼叫端還沒恢復。
 
 ## 6. 驗收
 
 - [ ] App 首頁與登入頁正常；啟動 log 沒有資料庫錯誤。
-- [ ] 表數與權限（`aigo db query`）：`public` 的表數正確；`tenant_app` 對每張表都有讀寫權。
+- [ ] 表數與權限（`aigo db query`）：`public` 的表數正確；`tenant_app` 對每張表都有讀寫權、對每個 sequence 都能用、對 view 與 materialized view 都能讀。
+      下面的查詢要回 0 列：
+
+      ```sql
+      SELECT c.relkind, c.relname
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'S', 'v', 'm')
+        AND NOT CASE WHEN c.relkind = 'S' THEN has_sequence_privilege('tenant_app', c.oid, 'USAGE')
+                     WHEN c.relkind IN ('v', 'm') THEN has_table_privilege('tenant_app', c.oid, 'SELECT')
+                     ELSE has_table_privilege('tenant_app', c.oid, 'SELECT')
+                      AND has_table_privilege('tenant_app', c.oid, 'INSERT')
+                      AND has_table_privilege('tenant_app', c.oid, 'UPDATE')
+                      AND has_table_privilege('tenant_app', c.oid, 'DELETE') END;
+      ```
+
+      不要寫成 `has_table_privilege('tenant_app', <表>, 'SELECT,INSERT,UPDATE,DELETE')`：一次列多個權限時，只要有其中一個就回 true，
+      只有 SELECT 的表也會過。
       保留 RLS 的，`anon`、`authenticated`、`service_role` 會留著從 Supabase 帶過來的授權，不影響 App。
 - [ ] RLS 狀態符合第 8 步的決定；挑一張原本「RLS 開著、0 條 policy」的表，確認 App 真的讀得到資料
       （讀到 0 列不會報錯，只看 log 看不出來）。
 - [ ] 選了關掉 RLS 的：`information_schema.role_table_grants` 裡 `anon`、`authenticated`、`service_role` 對 `public` 的表授權是 0 筆；
       `information_schema.role_routine_grants` 裡這三個角色與 `PUBLIC` 對 `public` 的 function 授權也是 0 筆。
+      App 啟動時的 migration 如果新建了 function，PostgreSQL 預設會把 `EXECUTE` 授給 `PUBLIC`，這一項就不是 0。
+      這時再跑一次那行 `REVOKE EXECUTE ON ALL FUNCTIONS ...`，再查一次：
+      - 用 Dashboard 的 SQL Migration：換一個新的版本號，內容只放這一行。同一個版本號、同樣內容再送，平台不會再執行。
+      - 由 App 開機時授權：確認授權的程式碼在 migration **之後**執行，再重啟 App。
+      這兩個查詢要用 `aigo db query` 跑，它以 `tenant_owner` 身分執行。用 `tenant_app` 查這兩張表，
+      看不到 `tenant_owner` 授給別人的授權，會誤以為是 0 筆。
 - [ ] 連線數：`pg_stat_activity` 依角色計數，沒有超過上限。
 - [ ] 排程：等一輪排程跑完並成功。實測啟動當下有一筆排程失敗、下一輪成功（原因沒查），所以要看到第二輪。
 - [ ] Supabase 那邊：§4 的靜止數字仍然沒變，而且沒有來自 App 的連線。**數字有變表示還有東西在寫舊庫**，
@@ -404,5 +496,6 @@ App 名稱：
 - **指令裡的 `!`**：zsh 會把 `!~` 這類字元當成歷史展開，SQL 被改掉。寫成不含 `!` 的形式（例如 `NOT LIKE`），
   或把 SQL 放進檔案用 `--file`。
 - **App 讀的變數名稱不同、原始碼又找不到**：盤點與試跑都做完了，切換卡在改不了程式（§2 第 5 項）。盤點時先確認拿得到原始碼。
+- **平台外的機器直連 Supabase**：公司機器上的服務和本機腳本直接連資料庫，盤點時才發現。專屬資料庫不能從平台外連，這些程式要先改寫，改完才能切換（做法見 §2 第 6 項）。
 - **Profile 存著 Deploy Token**：`aigo db status` 直接被拒。另開一個 Profile 登入（§1），不要登出原本那個，否則部署要重新設 token。
 - **CLI session 過期**：匯入跑到一半 session 過期不影響匯入本身；之後的指令自動續期失敗時要重新登入。
