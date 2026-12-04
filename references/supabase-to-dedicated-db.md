@@ -33,7 +33,7 @@
   `system.admin`：沒有這個權限時，會先印出狀態，最後再報權限錯誤。
 - `aigo db import`、`aigo db status --operation <id>`、`aigo db query`、`aigo db stats`、Dashboard 資料庫工作台：都要 `system.admin`。
   除了 `stats`，其餘也會拒絕服務帳號（service account），要用成員本人的登入 session。
-- 所有 `aigo db` 指令都只接受 CLI 登入 session：環境變數 `AIGO_DEPLOY_TOKEN` 有值，或目前的 Profile 存有 Deploy Token 時，都會拒絕執行。
+- 所有 `aigo db` 指令都只接受 CLI 登入 session：環境變數 `AIGO_DEPLOY_TOKEN` 有設定（即使是空值），或目前的 Profile 存有 Deploy Token 時，都會拒絕執行。
 - CLI 登入 session 只有 60 分鐘。`aigo db` 指令遇到過期會自動續一次；續不了就要重新 `aigo login`。
 
 ## 2. 事前盤點（不停機，可提前數天做）
@@ -274,7 +274,7 @@ App 名稱：
    - 回 `outcome_unknown`：**不要重跑**，找平台確認實際結果。
 7. **核對列數**：平台的匯入報告有逐表列數，但 `aigo db status --operation <id>` 目前只印表名、不印列數，也沒有 `--json`。
    逐表列數有兩種拿法：用 `system.admin` 成員的登入 session 呼叫
-   `GET /api/v1/tenant/compute/database/transfers/{operation_id}`，回應的 `report.tables[].rows` 就是逐表列數；或請平台提供。
+   `GET /api/v1/tenant/compute/database/transfers/{operation_id}`，回應的 `report.tables[].rows` 就是逐表列數；`report` 是空的就請平台提供。先確認表名清單與盤點一致。
    和 Supabase 上的逐表 `count(*)` 比對，必須完全相同（分割母表在 Supabase 會多算一行，等於各分割的總和）。
    不同就停下來，不要往下。
 8. **授權與 RLS**（App 啟動前一定要做完）。匯入後的表屬於 `tenant_owner`，`tenant_app` 自己沒有任何授權（只有所有角色共有的 `PUBLIC` 授權）。兩種做法擇一：
@@ -344,7 +344,7 @@ App 名稱：
 - **只估了匯出時間**：匯出 6 分鐘，匯入 54 分鐘。停機公告要用匯入時間估。
 - **漏掉第二個連線變數**：App 另有一個長工作專用的連線變數指向 Supabase。平台不認得它，
   若沒有一併刪除，App 會一半連新庫、一半連舊庫。
-- **用 `aigo db query` 數大表**：超過 60 秒預算逾時。改用匯入報告的逐表列數（目前要請平台提供，見 §5 第 7 步）。
+- **用 `aigo db query` 數大表**：超過 60 秒預算逾時。改用匯入報告的逐表列數（見 §5 第 7 步）。
 - **指令裡的 `!`**：zsh 會把 `!~` 這類字元當成歷史展開，SQL 被改掉。寫成不含 `!` 的形式（例如 `NOT LIKE`），
   或把 SQL 放進檔案用 `--file`。
 - **CLI session 過期**：匯入跑到一半 session 過期不影響匯入本身；之後的指令自動續期失敗時要重新登入。
