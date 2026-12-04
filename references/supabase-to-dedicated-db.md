@@ -1,0 +1,159 @@
+# Hosted App：資料庫從 Supabase 搬到 AI GO 專屬資料庫
+
+> **適用**：Hosted App 目前用環境變數 `DATABASE_URL` 連外接的 Supabase PostgreSQL，租戶已經開通
+> AI GO 專屬資料庫（一租戶一顆 PostgreSQL 17），要把資料搬進去並讓 App 改連專屬資料庫。
+> **不適用**：資料要進平台表（`hosted-apps.md` §7.1）；來源不是 PostgreSQL；App 用到 Supabase 的
+> Auth、Storage、Realtime、Edge Functions（這份只搬 `public` schema 的資料，那些功能要另外處理）。
+>
+> **來源**：2026-12-03～04 一個正式租戶的實際切換（48 張表、956 萬列、封存檔 2.1 GiB，停機 84 分鐘）
+> 與之前的 UAT 演練。標「實測」的數字出自那一次，換一顆庫會不同。
+
+## 0. 先知道的硬限制
+
+| 限制 | 內容 |
+|---|---|
+| 目標必須是空的 | `aigo db import` 只接受空的資料庫。匯入成功後不能再匯一次；平台沒有清空重來的入口，要重來只能請平台刪掉重開（正式環境要等至少 24 小時）。 |
+| 封存檔上限 | 5 GiB，格式是 `pg_dump` 的 custom（`-Fc`）或 tar。 |
+| 需要停機 | 匯出前 App 必須完全停止，直到在專屬資料庫上啟動為止。 |
+| 匯入不能取消 | 送出後只能等它成功或失敗。失敗會整筆回滾，庫仍是空的，可以重跑。 |
+| 唯讀查詢有時間預算 | `aigo db query` 一次呼叫總共 60 秒。大表 `count(*)` 會逾時，核對列數要用匯入報告（§6）。 |
+| 連線字串是機密 | Supabase 連線字串只放在本機檔案（權限 600），不貼進對話、票、commit。專屬資料庫的連線字串由平台注入，租戶拿不到也不需要。 |
+
+## 1. 角色與權限
+
+- 停止／啟動 App：App 建立者或有 `system.admin` 的成員，用登入 session（Deploy Token 會被拒）。
+- 綁定資料庫：另需 `system.tenant_settings`。
+- `aigo db import`／`status`／`query`：租戶系統管理員；`aigo db stats` 要 `system.admin`。
+- CLI 登入 session 只有 60 分鐘、不會自動續期。匯入可能超過 60 分鐘，後面的步驟要重新 `aigo login`。
+
+## 2. 事前盤點（不停機，可提前數天做）
+
+對 Supabase 只執行 SELECT。
+
+1. **大小與表數**：`pg_database_size`、`public` 的表數、各表列數估計、**每張表的索引數**。
+   索引數決定匯入時間（§5）。
+2. **Extension**：`SELECT extname FROM pg_extension`。App 實際用到的 extension（例如 `vector`、`pg_trgm`）
+   專屬資料庫有沒有，先問平台；`pg_cron` 這類 Supabase 內的排程不會跟著搬。
+3. **`public` 以外的 schema**：匯出只帶 `public`。資料放在其他 schema 的要先說。
+4. **RLS 與角色**：Supabase 的 `anon`、`authenticated`、`service_role` 在專屬資料庫不存在。
+   App 若靠 RLS 或這些角色做存取控制，搬過去後規則不會照原樣生效，要先改 App。
+5. **App 怎麼用連線**：
+   - 列出所有帶資料庫連線的環境變數。不只 `DATABASE_URL`，也找 `*_DATABASE_URL`、`SUPABASE_DB_URL`、
+     `DIRECT_URL` 這類名字。平台只接管 `DATABASE_URL` 與 `DIRECT_URL`，**其他名字平台不會擋也不會改**，
+     留著就會繼續連 Supabase。
+   - 綁定後 App 以 `tenant_app` 連線（`DATABASE_URL`），需要建表或改結構時用 `tenant_owner`（`DIRECT_URL`）。
+     App 開機會跑 DDL 的，要確認它在有 `DIRECT_URL` 時用那一條。
+   - 連線數：預設上限 `tenant_app` 60、`tenant_owner` 10。App 份數 × 每份連線池大小不能超過。
+6. **誰在寫這顆 Supabase**：App 本身、排程、外部 webhook、直接連 Supabase 的工具或本機腳本。
+   停 App 只擋得住經過 App 的寫入，其餘要各自停。
+7. **部署流程會不會重設環境變數**：CI 或部署腳本若每次都寫 `DATABASE_URL`，搬完後會把舊值帶回來。先拿掉。
+
+盤點結果有任何一項不確定，先停下來問，不要帶著進切換。
+
+## 3. 試跑（不停機）
+
+目的是量時間與確認做法，不是搬資料。
+
+1. **試匯出**。用 PostgreSQL 17 的 client，走 Supabase 的 session 模式（port 5432），不要走 6543。
+   連線資訊放在只有自己讀得到的檔案，用 `--env-file` 傳進容器：
+
+   ```bash
+   docker run --rm --env-file "$HOME/db-cutover/.supa.env" -v "$HOME/db-cutover:/work" postgres:17 pg_dump -Fc -n public -f /work/trial.dump
+   ```
+
+   `.supa.env` 放 libpq 認得的連線環境變數（`PGHOST`、`PGPORT`、`PGUSER`、`PGPASSWORD`、`PGDATABASE` 等），
+   `chmod 600`。不要把連線字串寫在指令列上，它會留在 shell 歷史。記下耗時與檔案大小。
+   不必加 `--no-owner`／`--no-privileges`：平台匯入時會自己處理專屬資料庫沒有的角色。
+2. **檢查封存檔**：`pg_restore -l trial.dump` 的 `TABLE` 數要等於盤點的表數；有分割表時 `TABLE DATA`
+   會比 `TABLE` 少（分割母表沒有資料列），這是正常的。
+3. **有 UAT 就在 UAT 完整演練一次** §4 到 §6，包含「停止 → 拿掉變數 → 綁定 → 啟動」。
+4. **估停機時間**＝停止等待（最多 15 分鐘）＋匯出＋上傳與匯入＋啟動與驗收。
+   匯入時間主要花在建索引：實測一張 62 個索引的大表，每個索引 42–80 秒，光這張就 40 多分鐘；
+   整體 2.1 GiB 匯入 54 分鐘，匯出只要 6 分鐘。**用索引數估，不要用檔案大小估。**
+
+試跑的封存檔含真實資料，用完就刪。
+
+## 4. 切換：停止與確認靜止
+
+每一步做完、驗過，才做下一步。
+
+1. **通知使用者，停掉 App 以外的寫入來源**（§2 第 6 項）。暫停自動部署。
+2. **記下回退用的值**：把現在的 `DATABASE_URL` 與其他資料庫連線變數的值存到本機檔案（權限 600）。
+   另存一份環境變數的名稱清單。
+3. **停止 App**（Dashboard 的 App 詳情頁，或 `POST /api/v1/hosted-apps/{id}/stop`）。
+   - 網址會立刻回 403。
+   - **但舊的執行個體可能還活著**，最多約 15 分鐘（實測 13 分鐘），這段時間它的排程還在寫 Supabase。
+4. **確認真的靜止**。在 Supabase 上執行（只讀），相隔至少 1 分鐘跑兩次：
+
+   ```sql
+   SELECT sum(n_tup_ins + n_tup_upd + n_tup_del) FROM pg_stat_user_tables WHERE schemaname = 'public';
+   ```
+
+   兩次數字必須相同，而且 `pg_stat_activity` 沒有 App 的連線。數字還在變就繼續等，或回頭找還有誰在寫。
+   **數字沒停就不要匯出**：匯出之後才寫進 Supabase 的資料不會出現在新庫。把這個數字記下來，§6 還要用。
+
+## 5. 切換：匯出、匯入、綁定、啟動
+
+5. **正式匯出**：同 §3 的指令，換檔名。完成後 `pg_restore -l` 再核一次表數，確認檔案 ≤ 5 GiB。
+6. **匯入**：
+
+   ```bash
+   aigo db import "$HOME/db-cutover/final.dump"
+   ```
+
+   - 記下 operation id。用 `aigo db status --operation <id>` 看進度，等到 `succeeded`。
+   - 失敗：整筆回滾，庫仍是空的。讀失敗原因，修正後可重跑；決定不做就直接跳到「回退」。
+   - 回 `outcome_unknown`：**不要重跑**，找平台確認實際結果。
+7. **核對列數**：匯入報告有逐表列數。和 Supabase 上的逐表 `count(*)` 比對，必須完全相同
+   （分割母表在 Supabase 會多算一行，等於各分割的總和）。不同就停下來，不要往下。
+8. **再確認一次靜止**：§4 第 4 步的數字必須和匯出前相同。
+9. **拿掉環境變數**：從 App 的環境變數刪除 `DATABASE_URL`，以及 §2 第 5 項找到的其他資料庫連線變數。
+   - 平台在 App 還有 `DATABASE_URL` 或 `DIRECT_URL` 時會拒絕綁定。
+   - 用 API 改時注意 `PUT runtime-settings` 是整份取代：先 `GET` 整份，只刪這幾個名字，其餘原樣送回；
+     機密值送回遮罩代表保留。送出後再 `GET` 比對。用 Dashboard 的環境變數頁改則沒有這個問題。
+10. **綁定專屬資料庫**：Dashboard 選「標準 PostgreSQL」，或
+    `PUT /api/v1/hosted-apps/{id}/database-binding`，body `{"url_shape":"libpq"}`。
+    回 `tenant_database_not_ready` 表示匯入作業還在收尾，等一下再試。
+    第 9、10 步要連著做，中間 App 必須維持停止。
+11. **啟動 App**。等新版本就緒。此時外部呼叫端還沒恢復。
+
+## 6. 驗收
+
+- [ ] App 首頁與登入頁正常；啟動 log 沒有資料庫錯誤。
+- [ ] 表數與權限（`aigo db query`）：`public` 的表數正確；`tenant_app` 對每張表都有讀寫權；
+      `anon`、`authenticated`、`service_role` 的授權是 0 筆。
+- [ ] 連線數：`pg_stat_activity` 依角色計數，沒有超過上限。
+- [ ] 排程：等一輪排程跑完並成功。實測啟動當下有一筆排程失敗、下一輪成功（原因沒查），所以要看到第二輪。
+- [ ] Supabase 那邊：§4 的靜止數字仍然沒變，而且沒有來自 App 的連線。**數字有變表示還有東西在寫舊庫**，
+      通常是漏掉的環境變數或漏停的工具。
+- [ ] 請實際使用者登入走一遍主要功能，確認後才恢復外部呼叫端與自動部署。
+
+日常監看：`aigo db stats --range 24h` 看剩餘空間、連線數、CPU、記憶體。快取命中率平台不提供，
+可在 App 內查 `pg_stat_database` 自己算。
+
+## 7. 回退
+
+| 卡在哪一步 | 做法 | 代價 |
+|---|---|---|
+| 第 3–6 步（還沒改 App 設定） | 啟動 App，恢復寫入來源。 | 無。Supabase 沒被動過。 |
+| 第 9–10 步 | 解除綁定（若已綁），把記下的連線變數寫回，啟動 App。 | 專屬資料庫已有資料，不能再匯入，重來要請平台重開。 |
+| 第 11 步之後 | 先停止 App，再照上一列做。 | App 啟動後寫進專屬資料庫的資料不會回到 Supabase。恢復外部呼叫端之後才回退，會遺失那段期間的新資料。 |
+
+## 8. 收尾
+
+- 部署設定裡永久拿掉 `DATABASE_URL` 與其他資料庫連線變數；之後不要再設。
+  綁定期間自己設的 `DATABASE_URL` 會被平台忽略，但**其他名字的連線變數平台不會擋**。
+- 刪除本機的封存檔、連線資訊檔、回退值檔。這些都含機密或真實資料。
+- Supabase 專案保留一段觀察期（建議至少一週）再關。關之前把還在讀它的監看工具切走。
+- 觀察期內不要對 Supabase 寫入任何東西，否則兩邊資料分岔後無法回退。
+
+## 9. 實際踩過的坑
+
+- **停止後舊的執行個體還在寫**：網址已經回 403，但靜止數字 23 秒內又增加了一萬多。等到數字穩定才匯出。
+- **只估了匯出時間**：匯出 6 分鐘，匯入 54 分鐘。停機公告要用匯入時間估。
+- **漏掉第二個連線變數**：App 另有一個長工作專用的連線變數指向 Supabase。平台不認得它，
+  若沒有一併刪除，App 會一半連新庫、一半連舊庫。
+- **用 `aigo db query` 數大表**：超過 60 秒預算逾時。改用匯入報告的逐表列數。
+- **指令裡的 `!`**：zsh 會把 `!~` 這類字元當成歷史展開，SQL 被改掉。寫成不含 `!` 的形式（例如 `NOT LIKE`），
+  或把 SQL 放進檔案用 `--file`。
+- **CLI session 過期**：匯入跑到一半 session 過期不影響匯入本身，但之後的指令要重新登入。
