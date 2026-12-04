@@ -16,6 +16,12 @@ skill 原本只寫了外接 Supabase 的營運注意（`hosted-apps.md` §7.2）
   - 停止 App 後舊的執行個體最多約 15 分鐘才消失，期間仍在寫原庫；用寫入計數兩次相同確認靜止後才匯出
   - 匯出、`aigo db import`、用匯入報告核對逐表列數、拿掉連線變數、綁定、啟動的順序與每步的驗證
   - 驗收清單、依卡在哪一步的回退表、收尾與實際踩過的坑
+  - 匯入對角色的處理：擁有者換成 `tenant_owner`；給 `anon`、`authenticated`、`service_role`、`PUBLIC` 的授權照原樣帶進來（專屬資料庫有這三個不能登入的角色），給其他角色的授權丟掉
+  - §2.2 切換由租戶拍板，平台只確認規格與資料庫就緒；附一份交給平台的切換前通知清單
+  - 還原演練至少要有一種：有 UAT 走 UAT，沒有就在本機 PostgreSQL 17 還原封存檔（附指令，含 `extensions` schema 的處理與 RLS 讀到 0 列的實際檢查）
+  - App 讀別的變數名稱時，「先讀原本的名字、沒有才讀 `DATABASE_URL`」的 Node.js／Python 範例
+  - 權限：匯入、狀態、查詢、工作台都要 `system.admin`，並拒絕服務帳號
+- `references/hosted-apps.md` §7.2 開頭加一行，指向這份文件
 - `references/reference-index.md`、`SKILL.md` 參考表各加一列
 
 ## 1.82.0
