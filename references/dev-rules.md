@@ -21,7 +21,7 @@
 - 規則 29：所有 API 一律走租戶空間 `https://[tenant].ai-go.app/*`
 - 規則 30：資料畫面要做完四態（載入中／有資料／空資料／錯誤），送出中要鎖按鈕；啟動先渲染 skeleton
 - 規則 31：Internal app 前端禁止直呼自建表 SDK
-- 規則 32：禁止以 Hosted App 承載資料庫或 storage
+- 規則 32：資料庫只放平台表或租戶的專屬資料庫；不得以 Hosted App 承載資料庫或 storage
 - 規則 33：每支要上正式的 app 都要有一個「UAT 結論」
 - 規則 34：沿用 AI GO 登入、同時保留自家認證後端的 app，必須做「即時撤權」
 - 規則 35：介面文字預設從簡：不加多餘的副標與說明文字，讓介面自己說話
@@ -271,41 +271,46 @@
     - 前端 SDK 只有一種常態情境可直呼：受眾全員持有 `builder.access` 的開發工具型 app
       （判進 external 的例外 app 自動分流 `/ext/data-center`，不在此閘）
     - 機制、存量修復流程、假修法排除清單見 `references/data-center.md` §7.5
-32. **禁止自助直連或自帶資料庫；不得以 Hosted App 承載 DB 或 storage**（★ 強制，遷入情景最容易踩）
-    - 預設資料層仍是平台**預設表／自建表**（規則 18 雙軌分流、§19 SSOT）＋ Open Proxy，檔案一律 **Storage API**
+32. **資料庫只放平台表或租戶的專屬資料庫；不得以 Hosted App 承載資料庫或 storage**（★ 強制，遷入情景最容易踩）
+    - **平台表**＝平台的**預設表／自建表**（規則 18 雙軌分流、§19 SSOT），Hosted App 經 Open Proxy 讀寫。檔案一律 **Storage API**
       ——Custom App 走 `/ext/storage`（`custom-app-dev-guide.md` §12），**Hosted App 走 `/open/storage/*`**
       （資料列存 `file_id`；`hosted-apps.md` §5.2）。「Hosted 沒有 storage 所以自帶 S3／MinIO」不成立。
-      builder 不得自行建立、選用或注入外部 PostgreSQL／Supabase／MySQL／Redis，
+    - **Hosted App 自己的資料庫放哪，看租戶有沒有專屬資料庫**（`aigo db status` 查；只需 `builder.access`）：
+
+      | 情況 | 落點 |
+      |---|---|
+      | 租戶有專屬資料庫 | Hosted App 自己的資料放專屬資料庫：綁定後平台注入 `DATABASE_URL` 與 `DIRECT_URL`（`hosted-apps.md` §7.2） |
+      | 租戶沒有專屬資料庫 | 照舊：業務資料進平台表（`hosted-apps.md` §7.1） |
+      | 不論有沒有：Custom App、ERP 模組、Open Proxy 的其他使用者或其他平台功能要讀的資料 | 留在平台表。專屬資料庫連不回平台表，Custom App 也讀不到它 |
+
+      專屬資料庫是一租戶一顆的 PostgreSQL 17，只有專屬節點租戶能開；正式環境由平台開通，租戶不能自己開。
+      租戶符不符合資格、什麼時候開通，問平台團隊。裡面的 GRANT、RLS 與使用者授權由租戶自己負責，平台不代管，
+      直接下的 SQL 也不在平台稽核範圍內（`hosted-apps.md` §7.2）。
+      用專屬資料庫的計畫要寫明：哪些資料放專屬資料庫、哪些留平台表與理由、UAT 怎麼分開（規則 33）。
+    - builder 不得自行建立、選用或注入外部 PostgreSQL／Supabase／MySQL／Redis，
       也**不得**把 DB 本身或「包了 REST 的 DB 服務」（PostgREST、Hasura、自架 API-over-DB）
       部署成 Hosted App 供其他 App 存取——同租戶 app 間網路互通讓這在技術上做得出來，但它是
       明文禁止的反模式：資料進不了平台功能、繞過簽核與權限閘（規則 23／24）、平台不備援它
+    - **外部 Supabase／PostgreSQL 是遷移來源，不是落點**：有專屬資料庫的租戶照 `supabase-to-dedicated-db.md`
+      搬進專屬資料庫；沒有的租戶把資料遷入平台表（`hosted-apps.md` §7.1）。平台表的能力不夠
+      （交易、FK、唯一約束、列鎖、RLS）又改不掉設計時，問平台團隊租戶能不能開通專屬資料庫，不要自己開外部庫
+    - **既有的「租戶級外接 PostgreSQL」例外**（過去由具名平台工程師核准、在平台側建立）：租戶有專屬資料庫後，
+      由專屬資料庫取代，照 `supabase-to-dedicated-db.md` 搬過去。租戶還沒有專屬資料庫時，已核准的外接庫在搬走前
+      照原核准紀錄的條件使用（營運注意見 `hosted-apps.md` §7.3）；要搬時，目標是專屬資料庫（租戶符合資格時）或平台表
+    - 原系統本來就在用、維持原樣的登入（例如原本的 Supabase Auth）不受本規則限制：登入服務留在原系統自己的專案，
+      不搬進專屬資料庫（`auth.users` 之類也不搬），見規則 34、`member-admin.md` §7.1
     - ⚠️ 2026-09-17 起（平台 v1.15.2）Hosted App 出站已**不再只放 443**，公網 **IPv4** 任何 TCP 埠都通（IPv6 目的地仍不通）
       （`hosted-apps.md` §7.1）。**這只是網路可達，不是架構授權**——「連得到」不改變本條
-    - **唯一例外：由具名 AI GO 平台工程師核准並在平台側建立的「租戶級外接 PostgreSQL」暫時例外**。
-      例外**只存在於**該案 issue 上具名工程師的核准紀錄；沒有那筆紀錄，本條例外對這個案子不存在。
-      （平台側的依據文件是租戶 DB 相關 ADR——0033／0036／0037；builder 不需要讀它們就能執行本條，
-      它們被改號、否決或未公開都不改變上一句。）
-      當且僅當遷入案有**逐項**經部署版本實測確認、平台現行能力無法等價實作的資料庫需求
-      （交易、FK、唯一約束、列鎖、RLS 之一或多項）時，builder 才能在取得租戶 owner 同意後
-      提出「平台例外申請」issue。**不得**以「Open API 補齊規格（T01–T35）尚未全部完成」代替逐項查證。
-      builder 只整理需求與證據：不得自行核准、開 Supabase 專案、產生管理員憑證、或在核准前切換資料落點。
-      核准紀錄（issue 編號、日期、工程師）、租戶、服務 schema、最小權限角色、正式與 UAT 隔離
-      （規則 33）、憑證輪替、備份／事件責任、成本 owner、**可驗證的回程條件**（每項對應已部署版本＋
-      通過的相容性測試，不是「規格已合併」）都要寫進計畫文件
-    - 例外的粒度與範圍：**一租戶一顆**（該租戶所有服務共用，服務以 PostgreSQL schema 分開，
-      第一個服務佔 `public`）、UAT 另一顆 `<tenant>-uat`；**只限關聯式 PostgreSQL**——
-      不得在例外核准的那顆外接庫專案上順帶啟用 Supabase Auth、Storage、Realtime、Edge Functions、pg_cron，
-      檔案仍走 Storage API。原系統本來就在用、維持原樣的登入（例如原本的 Supabase Auth）不在此限——登入服務
-      留在原系統自己的專案，不搬進例外核准的那顆（`auth.users` 之類也不搬），見規則 34、`member-admin.md` §7.1
     - 另兩個既有過渡例外（短期暫連原 DB 的 HTTPS 介面、`/data` 放非業務資料）
       見 `hosted-apps.md` §7.1，用了必須在計畫中明寫遷移終點
 33. **每支要上正式的 app 都要有一個「UAT 結論」**（★ 強制，2026-09-21 立；做法見 `uat-environment.md`）
     - 計畫階段寫一句：`UAT＝有；拓撲 X` 或 `UAT＝無；理由 Y；風險 Z`——判準是**有沒有正式資料會被測試污染、
       有沒有對外副作用**；兩者都沒有的 app 可以寫「無」。沒寫＝沒過閘（落點：需求盤點表 §四.2、Phase 5 里程碑、`hosted-apps.md` §3.4）
     - 有 UAT 時：鏡像該系統**實際拓撲**（Custom-only／Hosted＋入口／多服務各不同），不是一律「clone 一顆 Hosted」；
-      所有適用資源用 `-uat` 命名（Custom App `url_name`、Hosted slug、外接庫專案、egress slug）
+      所有適用資源用 `-uat` 命名（Custom App `url_name`、Hosted slug、egress slug）；
+      用專屬資料庫的，UAT 不得共用正式那顆；UAT 要有自己的專屬資料庫，就要另一個 `-uat` 租戶，問平台團隊（`uat-environment.md` §2）
     - **資料庫、憑證、Open Proxy 引用、外部副作用目的地全部獨立**；UAT app 不得讀寫正式表或正式庫。
-      **租戶只有一個**——UAT 入口掛 UAT 專用角色，只發給測試者，不沿用正式白名單、不為 UAT 邀整批人
+      **租戶只有一個**（上一條的 `-uat` 租戶除外）——UAT 入口掛 UAT 專用角色，只發給測試者，不沿用正式白名單、不為 UAT 邀整批人
     - 排程、常駐 worker、通知、webhook **預設停用**，完成資料隔離、權限、secret、403 對照、
       自檢與回滾驗證後才逐項啟用
     - Custom App 的 `version-test` 草稿版**不是** UAT（同一個資料落點）；「在正式 app 灌 demo 資料」「換個租戶測」

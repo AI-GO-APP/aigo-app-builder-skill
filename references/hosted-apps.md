@@ -96,7 +96,7 @@
 | 不可是 monorepo／空目錄；無法辨識的目錄會 fallback 成 static 站 | precheck Issue／部署出來是靜態檔 |
 | **單一請求上限 300 秒**（ksvc `timeoutSeconds=300`，平台常數，核自 prod tag v1.13.1 `orchestrate/runtime.go`）——SSE／WebSocket 長連線**滿 300 秒必斷**，長任務不能在一個請求裡跑完 | 長連線每 5 分鐘斷一次；client 沒做自動重連就「偶爾失聯」；>300 秒的匯出／報表請求 504 |
 | **回應送出後不得再做事**——縮到零的實例沒有在途請求就可能被終止（§2.1） | 「先回 202、背景跑」的工作與 fire-and-forget 寫入**偶爾**消失、無錯誤訊息；排程只跑一半 |
-| **最多 2 個實例**（`max-scale=2`，平台常數，同上出處）——**行程內狀態（記憶體 session、in-process 佇列、本機快取）不跨實例共享**，也沒有 sticky session | 使用者「登入後一半請求變未登入」、佇列消費一半不見；狀態一律落平台的表或 `/data`（§7） |
+| **最多 2 個實例**（`max-scale=2`，平台常數，同上出處）——**行程內狀態（記憶體 session、in-process 佇列、本機快取）不跨實例共享**，也沒有 sticky session | 使用者「登入後一半請求變未登入」、佇列消費一半不見；狀態一律落平台表、已綁定的專屬資料庫（§7.2）或 `/data`（§7） |
 | **容器只保留 `NET_BIND_SERVICE` 一個 capability**（`drop ALL` 後恆補這一顆，2026-09-05 起；gVisor 已拆除，隔離靠 seccomp＋PSA baseline） | 執行檔帶其他 file capability（`setcap` 過的二進位）會 `exec …: operation not permitted`；只綁 <1024 埠的 caddy／nginx-unprivileged **現在可以**（UAT 09-05、prod v1.13.0 起；2026-09-08 prod 實打 zbpack static 站＝caddy 映像，rollout 成功） |
 
 - 執行資源：共用池與免費租戶固定 **800m CPU / 1.6 GiB**（平台常數）；**專屬節點租戶**可在
@@ -213,7 +213,7 @@ Hosted 端的預算＝該值 − 冷啟動 − 往返裕度，用完就停手、
 平台排程是 at-least-once（`event-triggers.md` §0），Hosted 最多 2 個實例（§2），常駐時行程內計時器也會兩邊各跑一次。
 所以每支工作執行前要在 DB 佔住這一格，佔不到＝別人已經在跑，直接跳過。行程內的旗標或記憶體鎖不算（不跨實例）。
 
-- **平台自建表**（規則 32 的預設路徑）沒有複合唯一鍵、也沒有條件式 UPDATE，唯一的伺服器端原語是
+- **平台自建表**（租戶沒有專屬資料庫時的路徑，規則 32）沒有複合唯一鍵、也沒有條件式 UPDATE，唯一的伺服器端原語是
   **單欄 unique 的 409**：在 unique 欄寫入決定性字串，例如 `"{工作}|{時段}|1"`，409＝已被佔
   （模式見 `custom-app-dev-guide.md` §23.9）
 - **時段＝工作自己的週期**（每日工作用日期、每小時工作用小時），不是 tick；由 `scheduled_at` 推算
@@ -233,7 +233,7 @@ Hosted 端的預算＝該值 − 冷啟動 − 往返裕度，用完就停手、
   照上面的規則推算，它會撞到正式時段：那一格已完成就被當重複跳過、看不到結果；還沒跑就先佔走，正式那發反而被跳過。
   所以**驗證工作本身用 app 自己的單支手動觸發**，改用獨立佔用鍵 `"{工作}|manual|{請求 id}"`，不佔、也不標記正式時段；
   平台 `run-now` 只拿來驗「轉發鏈通不通」（看 action 回應與 Hosted 收到請求），不當工作驗收
-- 走規則 32 例外的外接 PostgreSQL，才可以用原生的複合唯一鍵與條件式 UPDATE
+- 資料放在已綁定的專屬資料庫（§7.2）時，可以直接用原生的複合唯一鍵與條件式 UPDATE
 
 **★ 誠實的執行結果：平台的「成功」只代表 action 有回應**
 
@@ -450,7 +450,7 @@ Custom App 線每次變更都要過 SKILL.md Phase 4.2 的驗證閘門；Hosted 
 | **只改 env／持久碟** | **1–6 分鐘**傳播（§4）；延遲窗內驗證會誤判成沒生效 | ① `GET /{id}/runtime-settings` 讀回確認值 ② 實測**依賴那顆 env 的路徑**（登入、OAuth 導向、第三方呼叫），不是只看設定頁 |
 | **常駐設定**（首次部署、改 runtime-settings、接手既有 app 的第一次驗證都要做） | — | ① `GET /{id}/runtime-settings` 讀回 `always_on`，**必須等於 §3.0 的決策**（沒過閘＝`false`）② 讀到 `true` 就要拿得出計畫裡那句「常駐＝開，理由 X；退場條件 Y」，拿不出來視同未通過 |
 | **程式碼變更**（deploy／redeploy） | 建置完成 | ① `deployments/{id}` 狀態 `active`（不是 `queued`／`building`／`failed`／`superseded`）② **version marker**：回應帶得到本次版本識別 ③ 主要路由各打一次拿 200 ④ `runtime-logs` **看得到請求進來**——pod `Running`、框架顯示 Ready 卻整段沒有請求 = 探針連不上（§2 綁定介面陷阱）。⚠️ **生產模式不逐筆印請求的框架**（Next standalone 即是，某遷入案 2026-09-22 實踩）拿不到這個證據：④ 改由**回應**舉證——version marker ＋ 一個「非打到資料層生不出來」的動態內容，兩者都要，不可用「日誌沒錯誤」交差 |
-| **首次部署／遷入既有系統** | 同上 | 上列全部（**含常駐設定列**）＋ §4「遷入 env 清單」**對帳表的「尚缺」清空**（未清空＝只能給進度／阻塞說明、列出缺項與影響，不得交付）＋ 持久化落點（§7：容器檔案不持久，資料要落平台）＋ 取平台資料的路徑（§5：容器內要 `/open` 前綴、隨附整合要加引用） |
+| **首次部署／遷入既有系統** | 同上 | 上列全部（**含常駐設定列**）＋ §4「遷入 env 清單」**對帳表的「尚缺」清空**（未清空＝只能給進度／阻塞說明、列出缺項與影響，不得交付）＋ 持久化落點（§7：容器檔案不持久，資料要落平台表或已綁定的專屬資料庫）＋ 取平台資料的路徑（§5：容器內要 `/open` 前綴、隨附整合要加引用） |
 | **自訂網域** | DNS／憑證；轉 `active` 後再等 **1–2 分鐘**（§9 步驟 5） | `POST /{id}/domains/{domain_id}/verify` 走到 `active`（§9；**session-only，Deploy Token 打不了**），再用**該網域**重跑一次主要路由，不是只驗 `*.ai-go.app`；憑證 subject 要是該網域 |
 
 **驗證後決策**：
@@ -552,7 +552,7 @@ Hosted App 容器**只帶平台注入的 `AIGO_*`**，原系統的 env 一顆都
    Custom App 的 `ctx.secrets`／留原機那一側／DB 設定列）、`runtime`／`build`／`both`、**驗證狀態**。
    是否已設依目標位置各自核對：Hosted 用 `GET /{id}/runtime-settings` 讀回 **key 名**比對（不印值）；
    其他落點見下方。**「尚缺」只算「目標位置需要、但還沒設」的列**——不搬／退役的列寫理由即可，
-   不算尚缺（例如原系統的 `DATABASE_URL`，見本節末）
+   不算尚缺（例如原系統的資料庫連線變數，見本節末）
    （Hosted 核對可用 `scripts/aigo_env_diff.py --app <hosted-id> --expect <key 清單>`：缺席／空值時結束碼非 0；
    清單只放目標位置是 runtime-settings、處置不是不搬／退役的列；`--a <prod-id> --b <uat-id>` 比兩個 app，
    非機密 key 列出兩邊值相同；機密 key 讀回是 `********`、不比值、另列「遮罩不可比」，是否共用由負責人在 Dashboard
@@ -601,12 +601,14 @@ action 以 `ctx.secrets` 讀取（Builder 沒有 runtime-settings 這支 GET，�
     重新加密腳本，AI 只提供腳本與欄位清單
   - 新庫從零開始：可以換新
 - 密鑰類一律標 `runtime`，**不要標 `build`**（會進映像與建置日誌，見上）
-- 原系統的 `DATABASE_URL` 一類**不要**搬——資料層改走 Open Proxy（§7.1），直連在網路層不通
+- 原系統的資料庫連線變數（`DATABASE_URL`、`DIRECT_URL` 或其他名字）**不要**搬：租戶有專屬資料庫時，綁定後由平台注入
+  `DATABASE_URL`／`DIRECT_URL`（§7.2；app env 裡已有這兩個 key 時綁定會被拒）；沒有專屬資料庫時，資料層改走 Open Proxy（§7.1）
 
 ### 平台注入的六顆（不佔上限）
 
 `AIGO_API_TOKEN`／`AIGO_PLATFORM_API_URL`／`AIGO_APP_ID`／`AIGO_TENANT_ID`／
 `AIGO_APP_URL`／`AIGO_ENV`。持久碟開啟時另有 `AIGO_DATA_DIR=/data`。
+綁定專屬資料庫後另有 `DATABASE_URL`（`tenant_app`）與 `DIRECT_URL`（`tenant_owner`），見 §7.2。
 
 ## 5. 取平台資料（隨附整合 + Open Proxy）
 
@@ -666,7 +668,7 @@ Custom App 介面 ＋ Hosted App 承接常駐進程／自選框架時，呼叫�
 - **使用者身分由 Custom 端帶**：action 內用 `ctx.user_id`／`ctx.user_permissions` 分流後，把需要的
   身分欄位放進 request body；Hosted 不自行認人、不另建使用者表
 - 前端**不要**跨來源直打 Hosted：帶憑證的 CORS 平台不支援（proxy 只處理同站 cookie）
-- 業務資料仍落平台的表：Hosted 用 Open Proxy（§5）讀寫，不自帶 DB（規則 32）
+- Custom App 也要讀的業務資料落平台表：Hosted 用 Open Proxy（§5）讀寫；只有 Hosted 自己用的資料才可放租戶的專屬資料庫（§7.2、規則 32）
 - **同一條路也是 Hosted 定時工作的觸發方式**（平台排程 → 轉發 action → Hosted）：時間預算、防重複、結果回報見 §2.1
 
 ### 5.2 平台 App 檔案與平台 AI（`/open/storage/*`、`/open/ai-hub/*`；平台 v1.16.0 起）
@@ -817,6 +819,7 @@ Custom App 介面 ＋ Hosted App 承接常駐進程／自選框架時，呼叫�
 | 容器檔案系統（含用「檔案」tab／終端寫入的） | ❌ 重部署／重啟／縮到零就消失 |
 | `persistent_disk=true` 掛載的 **`/data`**（`AIGO_DATA_DIR`） | ✅ 10 GiB EFS；關旗標只卸掛不刪，刪 app 才刪 |
 | 平台資料（Open Proxy 寫入的自建表等） | ✅ 在平台側 |
+| 租戶的專屬資料庫（綁定後以 `DATABASE_URL` 連線，§7.2） | ✅ 租戶一顆 PostgreSQL 17，不在容器裡 |
 | 平台 App 檔案（`/open/storage/*` 上傳的檔，§5.2） | ✅ 在平台側；**刪 app 也不會自動清**，退場前自己刪 |
 
 - **複製（clone）不複製 `/data` 內容**，也不複製 Deploy Token 與部署歷史
@@ -825,16 +828,19 @@ Custom App 介面 ＋ Hosted App 承接常駐進程／自選框架時，呼叫�
 - 縮到零**不會**因**容器內**的排程或背景工作自動喚醒——這正是 §3.0 決策閘的第一題；
   要開 `always_on` 先過閘，不要看到這句就開（平台排程是入站請求，會喚醒，不算）
 - **遷入既有系統時**，原系統的快取／快照／排程產物先在這張表上找落點再寫 code
-  （`migration-workflow.md` §2.0 的「狀態層」列）——原 DB 退場後這些東西沒地方寫，會默默變成程序內記憶體，
+  （`migration-workflow.md` §2.0 的「狀態層」列）——原 DB 不再使用後，沒找到落點的這些東西會默默變成程序內記憶體，
   縮到零就清空，使用者看到的是「打開是舊數字」
 
-### 7.1 遷入既有服務時：資料一律遷入平台，原 DB 退場
+### 7.1 遷入既有服務時：資料去哪裡
 
-> 遷移評估（`migration-workflow.md` §2.1）判走 Hosted App 後，**預期行為只有一種**：
-> 業務資料遷入 AI GO 的表（預設表引用＋自建表），app 改用 Open Proxy 存取，
-> **原 DB 退場、不再使用**。「Hosted = 整套搬」指的是**程式**，不是資料。
+> 遷移評估（`migration-workflow.md` §2.1）判走 Hosted App 後，資料落點照 `dev-rules.md` 規則 32 判：
+>
+> 1. Custom App、ERP 模組、Open Proxy 的其他使用者或其他平台功能要讀的資料 → **平台表**（下方「平台表路徑」）。
+> 2. 只有這支 Hosted App 自己用的資料 → 租戶有專屬資料庫就放**專屬資料庫**（§7.2）；沒有就進**平台表**。
+>
+> 「Hosted = 整套搬」指的是**程式**，不是資料。原系統的資料庫（外部 Supabase／PostgreSQL 等）是遷移來源，切換後不再使用。
 
-**預期路徑（唯一的常態）：資料遷入平台 + Open Proxy**
+**平台表路徑：資料遷入平台 + Open Proxy**
 
 - **落點依雙軌分流**（與 Custom App 同一套規則，`dev-rules.md` 規則 18）：
   平台有同語意實體的資料（先用業務語言查 `default-table-lookup.md` §2）→ 在「資料存取」tab 加**預設表引用**
@@ -848,6 +854,9 @@ Custom App 介面 ＋ Hosted App 承接常駐進程／自選框架時，呼叫�
   工作量要在計畫階段向用戶如實預告
 - **歷史資料匯入在本地做**：走 data-center API 或匯入 action
   （`custom-app-dev-guide.md` §23.6）
+
+**兩條路都一樣：檔案遷入平台 App 檔案**
+
 - **檔案／附件遷入平台 App 檔案**（§5.2）：原系統的 S3／Supabase Storage／本機上傳目錄退場，
   檔案改用 `/open/storage/upload` 上傳，資料列存回傳的 **`file_id`**（取代原本的 URL 或 storage key），
   顯示時用 `/open/storage/url` 換短效網址。憑證只在容器內，所以**歷史檔案的搬運也要在容器內做**
@@ -860,12 +869,64 @@ Custom App 介面 ＋ Hosted App 承接常駐進程／自選框架時，呼叫�
 `192.168/16`、`169.254/16`，且不含 UDP（核對自 `infra/operator/internal/controller/resources.go`
 與平台 monorepo 的 architecture/hosted-apps 文件「Runtime 對外連線」一節；2026-09-19 從租戶容器實測 5432／6543 connected）。
 所以 Postgres 5432、MySQL 3306、Redis 6379 **在網路層是通的**——但這只是可達性，不是架構授權：
-DNS、NAT、對端防火牆、憑證、資料存取規則照樣管，而規則 32 仍然禁止 builder 自帶或直連 DB。
-唯一例外走 dev-rules.md 規則 32 的平台核准流程（核准紀錄存在才生效）。
+DNS、NAT、對端防火牆、憑證、資料存取規則照樣管，而規則 32 仍然禁止 builder 自帶或直連外部 DB。
+要用 PostgreSQL 的原生能力（交易、FK、唯一約束），落點是租戶的專屬資料庫（§7.2）。
 （v1.15.2 之前本段寫「只放 443、直連 DB 在網路層不存在」，那是當時事實，已作廢。）
 
-### 7.2 拿到規則 32 例外之後：外接 Supabase 的營運注意
+**★ 也不可把 DB 立成一個 Hosted App**（`dev-rules.md` 規則 32）：同租戶命名空間內
+app 互通，技術上可以把 PostgREST／Hasura 這類「REST 包裝的 DB」部署成
+Hosted App 讓其他 App 打 HTTP 過去——這是明文禁止的反模式，不是巧妙的過渡方案。
+它讓業務資料脫離平台的表：進不了平台功能、繞過簽核與權限閘、平台不備援。
+遇到用戶提出這個構想，指回本節開頭的落點判斷
+（平台表＋Open Proxy，或租戶的專屬資料庫）。
 
+**兩個標註後才可用的例外**（都不是與上方落點並列的選項，用了要在計畫中明寫）：
+
+| 例外 | 允許條件 | 硬前提與陷阱 |
+|---|---|---|
+| **短期過渡：暫連原 DB 的 HTTPS 介面** | 僅限分批遷移期間，計畫中**必須明寫遷移終點**（哪一批遷完就切斷）；沒有終點的「先這樣跑」不接受 | 只有當原 DB 有**走 443 的 HTTPS 介面**（Supabase REST／Neon、PlanetScale 的 HTTP driver／自架 API 層）才技術可行；程式仍要從連線字串改成 HTTP 呼叫 |
+| **`/data` 放非業務資料** | 只放快取、暫存檔、衍生產物——**業務資料不可落在 `/data`** | 10 GiB EFS；⚠️ **max-scale 平台常數為 2**（同前述原始碼核對），可能同時跑兩個實例，共享 EFS 上的 SQLite 併發寫有鎖定風險；clone 不帶 `/data`（§7） |
+
+用戶堅持把業務資料放 `/data` 時：如實說明這偏離平台預期行為
+（資料進不了平台功能、其他 App 用不到、平台也不備援它），確認後照做，
+但在計畫文件中留下記錄。用戶要長期外接原 DB 時不照做：外接庫只能當搬遷來源，
+或在有遷移終點的前提下走上表的 HTTPS 介面過渡（規則 32）。
+
+### 7.2 租戶的專屬資料庫
+
+租戶有專屬資料庫時，Hosted App 自己的資料放這裡（`dev-rules.md` 規則 32）。
+Custom App、ERP 模組或其他平台功能要讀的資料仍放平台表。
+
+- **是什麼**：一租戶一顆 PostgreSQL 17。裡面沒有平台管理的物件、沒有 ERP 資料，也連不回平台表（沒有 FDW、dblink）。
+  Custom App 只走平台 API，讀不到它。
+- **誰有**：只有專屬節點租戶。付費租戶預設是專屬節點，免費租戶不是；正式環境還要平台替租戶開啟，所以「付費」不等於一定有。
+  平台也可以替免費租戶開。有欠費時不會自動開通。
+  正式環境由平台定期自動開通符合資格的租戶，不必申請；租戶不能自己開。
+- **先查**：`aigo db status`（只需 `builder.access`）。查不到、又認為租戶應該有，問平台團隊，不要自己找入口。
+- **綁定**：Dashboard，或 `PUT /api/v1/hosted-apps/{id}/database-binding`，body `{"url_shape": "libpq"}`
+  （另有 `prisma`、`prisma-engine`；怎麼選與所需權限見 `supabase-to-dedicated-db.md` §1、§2 第 5 項）。
+  綁定後平台注入 `DATABASE_URL`（角色 `tenant_app`）與 `DIRECT_URL`（角色 `tenant_owner`，建表、改結構、migration 用）。
+  - app env 裡已有 `DATABASE_URL` 或 `DIRECT_URL` 時，綁定會被拒：先在「環境變數」tab 拿掉
+  - 回 `tenant_database_not_ready`：先 `aigo db status`。狀態是 provisioning／attaching（開通中），或是 ready 但有作業在跑，
+    等一下再試；沒有資料庫、狀態是 closing／detaching／closed，或資料庫已脫離時，重試不會好，要問平台
+  - 平台只注入這兩個名字。程式讀別的變數名稱時，先改程式並部署
+- **schema 與 migration**：部署流程沒有 release 這一步（§3.2）。用 Dashboard 資料庫工作台的 SQL Migration（以 `tenant_owner` 執行），
+  或在 app 內以 `DIRECT_URL` 執行；在 app 內跑的要做成冪等並加 DB 鎖，最多 2 個實例可能同時啟動（§2）。
+- **授權是租戶的責任**：`tenant_owner` 建的表、sequence、function，平台已預設給 `tenant_app` 讀寫與執行權；
+  要收窄（例如唯讀、RLS）與 app 使用者的授權由租戶設計，平台不執法。用 `aigo db import` 匯入的表例外，要自己補授權
+  （`supabase-to-dedicated-db.md` §5 第 8 步）。
+  直接下的 SQL 不在平台稽核範圍內。
+- **工具**：`aigo db import`／`export`／`status`／`query`／`stats`，以及 Dashboard 資料庫工作台（查詢、SQL Migration）。
+- **規格**：開通時是最小機型、20 GB、連線上限 `tenant_app` 60／`tenant_owner` 10。正式環境目前只有平台能調整規格
+  （`supabase-to-dedicated-db.md` §2.1）。連線池大小要算上最多 2 個實例。
+- **UAT**：一租戶一顆，UAT 不得共用正式那顆。UAT 要有自己的專屬資料庫，就要另一個 `-uat` 租戶，而且那個租戶要是專屬節點租戶；
+  問平台團隊（`uat-environment.md` §2）。
+- **從外部 Supabase／PostgreSQL 搬進來**：照 `supabase-to-dedicated-db.md` 做。
+
+### 7.3 搬走之前：既有外接 Supabase 的營運注意
+
+> **適用**：過去依規則 32 舊例外核准、還在用外接 Supabase、尚未搬走的 Hosted App。新案不採用外接庫（規則 32）。
+>
 > 以下是 **2026-09-21 對 Supabase 的實測與面板讀值**（外接庫灌正式資料那一輪，每一條都有人踩過），
 > 不是平台契約：埠數、上限、價格會變，用前自行複查。機制比數字重要。
 >
@@ -902,7 +963,7 @@ DNS、NAT、對端防火牆、憑證、資料存取規則照樣管，而規則 3
 - **整庫匯入走 session 模式或直連，不走 6543**：`pg_dump`／`pg_restore` 大量 DDL 在交易模式 pooler 上會出錯；
   用 5432（session pooler）或直連。`pg_dump`／`pg_restore` 加 `--no-owner --no-privileges`（原庫的角色在 Supabase
   不存在；`psql -f` 沒有這兩個旗標，要在 dump 端就加）。app 平常的連線仍然走 6543（見上）。
-- **規則 32 要求 app 用最小權限角色連線**；若核准紀錄明載 app 暫以擁有者連線，至少做這層保底：對 `public`
+- **外接庫要讓 app 用最小權限角色連線**；若核准紀錄明載 app 暫以擁有者連線，至少做這層保底：對 `public`
   每張表開 RLS、不加 policy，並對 `anon`／`authenticated` `REVOKE` 表與 sequence 的權限；現有 function 則
   `REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated`（function 的 EXECUTE 預設授給
   `PUBLIC`，只撤 anon／authenticated 擋不住）。再改預設權限，否則之後新建的物件又會被自動授權
@@ -917,28 +978,10 @@ DNS、NAT、對端防火牆、憑證、資料存取規則照樣管，而規則 3
   ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM anon, authenticated;
   ```
   做完用非擁有者角色實際查一次確認讀不到（`SET ROLE anon; SELECT … ;`），不要只看指令有沒有成功。
-  服務以 schema 分開時（規則 32），每個服務 schema 都要做同樣的處理。擁有者身分不受影響，而萬一 Data API 被打開或金鑰外流，公開角色也讀不到東西。
+  服務以 schema 分開時，每個服務 schema 都要做同樣的處理。擁有者身分不受影響，而萬一 Data API 被打開或金鑰外流，公開角色也讀不到東西。
   不要 `FORCE ROW LEVEL SECURITY`（那會連擁有者一起擋）。
 - **`seq`／serial 會跳號**：被唯一約束擋掉的寫入會吃掉號碼，並行寫入時明顯；用 `seq` 當增量書籤的程式
   要知道「比書籤小的號碼可能晚到」。
-
-**★ 也不可把 DB 立成一個 Hosted App**（`dev-rules.md` 規則 32）：同租戶命名空間內
-app 互通，技術上可以把 PostgREST／Hasura 這類「REST 包裝的 DB」部署成
-Hosted App 讓其他 App 打 HTTP 過去——這是明文禁止的反模式，不是巧妙的過渡方案。
-它讓業務資料脫離平台的表：進不了平台功能、繞過簽核與權限閘、平台不備援。
-遇到用戶提出這個構想，指回上方預期路徑
-（資料遷入平台的表＋Open Proxy）。
-
-**兩個標註後才可用的例外**（都不是與預期路徑並列的選項，用了要在計畫中明寫）：
-
-| 例外 | 允許條件 | 硬前提與陷阱 |
-|---|---|---|
-| **短期過渡：暫連原 DB 的 HTTPS 介面** | 僅限分批遷移期間，計畫中**必須明寫遷移終點**（哪一批遷完就切斷）；沒有終點的「先這樣跑」不接受 | 只有當原 DB 有**走 443 的 HTTPS 介面**（Supabase REST／Neon、PlanetScale 的 HTTP driver／自架 API 層）才技術可行；程式仍要從連線字串改成 HTTP 呼叫 |
-| **`/data` 放非業務資料** | 只放快取、暫存檔、衍生產物——**業務資料不可落在 `/data`** | 10 GiB EFS；⚠️ **max-scale 平台常數為 2**（同前述原始碼核對），可能同時跑兩個實例，共享 EFS 上的 SQLite 併發寫有鎖定風險；clone 不帶 `/data`（§7） |
-
-用戶堅持長期外接原 DB 或把業務資料放 `/data` 時：如實說明這偏離平台預期行為
-（資料進不了平台功能、其他 App 用不到、平台也不備援它），確認後照做，
-但在計畫文件中留下記錄。
 
 ## 8. 日誌與除錯
 
@@ -1087,6 +1130,9 @@ echo | openssl s_client -connect app.example.com:443 -servername app.example.com
 | 「Knative Service 未能就緒…ksvc ready 逾時（2m0s）」但 runtime-logs 顯示 Ready | 框架綁到 pod 名稱不綁 loopback | `ENV HOSTNAME=0.0.0.0`（§2 綁定介面陷阱）；訊息裡的「未聽 PORT」是錯方向 |
 | 容器內打 `/api/v1/data-center/...` 回 401 `Invalid authentication token` | 路徑少了 `/open` 前綴 | 改 `/api/v1/open/data-center/...`（§5），不是憑證問題 |
 | `/open/proxy/{table}` 403「App 未被授權存取表」 | 整合尚未引用該預設表 | `POST /refs/apps/{整合 id}` 或 UI 加引用（§5），立即生效 |
+| `tenant_database_not_ready`（`PUT /{id}/database-binding`） | 沒有專屬資料庫、狀態不是 ready（開通中或關閉中）、資料庫已脫離，或有資料庫作業在跑 | 先 `aigo db status`：開通中或只是有作業在跑就等一下再試；其他情況重試不會好，問平台（§7.2） |
+| `env_conflicts_with_database`（409，`PUT /{id}/database-binding`） | app env 裡還有 `DATABASE_URL` 或 `DIRECT_URL` | 在「環境變數」tab 拿掉這兩個 key 再綁；只重試不會好（§7.2） |
+| `reserved_by_database_binding`（422，`PUT /{id}/runtime-settings`） | 已綁定專屬資料庫，又想自己設 `DATABASE_URL` 或 `DIRECT_URL` | 不要設；這兩個由平台注入。要改連別的庫先解除綁定（§7.2） |
 | 409 `DOMAIN_HOSTNAME_TAKEN`「此網域已被使用」（`POST /{id}/domains`） | hostname 全平台唯一，已綁在別的 App（含別的租戶）；也可能是自己解除後卡在 `releasing` 的那筆 | 重試無用；查是誰綁的，或換 hostname（§9） |
 | 422「請改用 Gateway API 建立網域」 | `POST /{id}/domains` 送了 `kind: gateway` | 改走 `/api/v1/hosted-app-gateways`（§11 末） |
 | 422（`POST /{id}/domains`，訊息提到 hostname） | body 欄位寫成 `domain`，或 hostname 是平台網域／IP／萬用字元／單一 label | 欄位是 `hostname`；換成自己的網域（§9） |
@@ -1109,6 +1155,7 @@ echo | openssl s_client -connect app.example.com:443 -servername app.example.com
 | `POST /{id}/runtime-settings/reveal`（單顆真值，§4）／`GET|POST /{id}/collaborators`、`DELETE /{id}/collaborators/{user_id}`（§3.1） | ❌ |
 | `/{id}/credential/{provision|rotate|revoke}` | ❌ |
 | `/{id}/domains*`／`/{id}/ports*` | ❌ |
+| `PUT /{id}/database-binding`（綁定專屬資料庫，§7.2；另需 `system.tenant_settings`） | 未核實，用登入 session |
 | `/{id}/files*`／`/{id}/console/*`（含 WS 終端） | ❌ |
 
 另有：`/api/v1/hosted-app-gateways`（多 app 共用 hostname 的 path 路由）、

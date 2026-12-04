@@ -786,7 +786,7 @@ const myRecords = allRecords.filter(
 |------|------|------|
 | 直接開發新功能 | Phase 1.5 需求分析的資料表清單 | 每張表／欄位直接走決策樹 |
 | 現有應用遷入（Custom App） | `migration-workflow.md` §2.4 的映射表 | 外部每張表／欄位經映射走**同一棵樹**；映射未經用戶確認不得匯入（§2.5 閘門） |
-| 現有應用遷入（Hosted App） | 同上 | **分流結果相同**；差別只在存取方式改走 Open Proxy（`hosted-apps.md` §7.1），原 DB 退場 |
+| 現有應用遷入（Hosted App） | 同上 | 其他平台功能要讀的資料**分流結果相同**，存取改走 Open Proxy；只有 Hosted 自己用的資料，租戶有專屬資料庫時放專屬資料庫（`hosted-apps.md` §7.1、§7.2）。原 DB 切換後不再使用 |
 
 ### 禁止項（不進決策樹的選項）
 

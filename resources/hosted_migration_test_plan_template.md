@@ -12,7 +12,7 @@
 - AI GO 新正式 Hosted：<slug>，版本 <commit／marker>
 - UAT：<slug>，版本 <commit／marker>，資料來源：正式複本（<日期>）／空庫＋測試資料
 - 登入：沿用 AI GO／維持自家（`migration-workflow.md` §2.4.5；由客戶與 PO 決定）
-- 資料落點：平台表／外接 PostgreSQL（規則 32 例外，核准紀錄：<issue、日期、核准工程師>）
+- 資料落點（規則 32）：平台表／租戶的專屬資料庫（哪些表放哪裡：<…>）
 - UAT 結論（規則 33）：`UAT＝有；拓撲 X` 或 `UAT＝無；理由 Y；風險 Z`
 - 常駐（`hosted-apps.md` §3.0）：`常駐＝關（預設）` 或 `常駐＝開，理由 X；退場條件 Y`
 - 入站路徑：Hosted 會不會被轉發 action／webhook／推送打進來；可見度 `internal`／`public`；切換前只放行名單的開關：<…>

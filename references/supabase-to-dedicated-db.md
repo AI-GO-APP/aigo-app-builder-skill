@@ -2,7 +2,8 @@
 
 > **適用**：Hosted App 目前用連線字串（環境變數，名稱不限）直連外接的 Supabase PostgreSQL，租戶已經開通
 > AI GO 專屬資料庫（一租戶一顆 PostgreSQL 17），要把資料搬進去並讓 App 改連專屬資料庫。
-> **不適用**：資料要進平台表（`hosted-apps.md` §7.1）；來源不是 PostgreSQL；App 用到 Supabase 的
+> **不適用**：資料要進平台表（Custom App、ERP 或其他平台功能要讀的資料，或租戶沒有專屬資料庫；`dev-rules.md` 規則 32、
+> `hosted-apps.md` §7.1）；來源不是 PostgreSQL；App 用到 Supabase 的
 > Auth、Storage、Realtime、Edge Functions，或用 `supabase-js`／REST（Data API）讀寫資料而不是直連。
 > 這份只搬 `public` schema 的資料，那些功能要另外處理（檢查方式見 §2 第 3 項）。
 >
@@ -333,7 +334,7 @@ App 名稱：
 ## 8. 收尾
 
 - 部署設定裡永久拿掉 `DATABASE_URL` 與其他資料庫連線變數；之後不要再設。
-  綁定期間自己設的 `DATABASE_URL` 會被平台忽略，但**其他名字的連線變數平台不會擋**。
+  綁定期間自己設 `DATABASE_URL` 或 `DIRECT_URL` 會被平台拒絕（`reserved_by_database_binding`），但**其他名字的連線變數平台不會擋**。
 - 刪除本機的封存檔、連線資訊檔、回退值檔。這些都含機密或真實資料。
 - Supabase 專案保留一段觀察期（建議至少一週）再關。關之前把還在讀它的監看工具切走。
 - 觀察期內不要對 Supabase 寫入任何東西，否則兩邊資料分岔後無法回退。
