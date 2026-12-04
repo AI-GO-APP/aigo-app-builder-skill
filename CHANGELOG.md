@@ -1,3 +1,31 @@
+## 1.83.0
+
+### 新增 Hosted App 資料庫從外接 Supabase 搬到 AI GO 專屬資料庫的流程
+
+skill 原本只寫了外接 Supabase 的營運注意（`hosted-apps.md` §7.2），沒有寫租戶開通專屬資料庫之後怎麼把資料搬進去。
+2026-12-03～04 一個正式租戶實際切換（48 張表、956 萬列、封存檔 2.1 GiB，停機 84 分鐘），把流程與踩到的坑整理成參考文件。
+這份流程目前只有這一次正式切換與之前的 UAT 演練當依據。
+
+- 新增 `references/supabase-to-dedicated-db.md`：
+  - 硬限制：目標必須是空的、封存檔上限 5 GiB、匯入不能取消、`aigo db query` 一次呼叫 60 秒預算
+  - 起始規格固定（最小機型、20 GB、連線上限 60／10），租戶沒有升規格的入口；§2.1 列出要量好交給平台的三個數字
+  - 匯入後的表沒有給 `tenant_app` 的權限、RLS 照原樣保留：盤點加查詢，切換加「授權與 RLS」一步（RLS 開著但 0 條 policy 時 App 會讀到 0 列且不報錯）
+  - App 讀的不是 `DATABASE_URL` 時要先改程式並部署；extension 白名單 12 個；綁定的三種連線格式；走連線池時 `pg_stat_activity` 分不出來源
+  - 事前盤點七項，重點是找出 `DATABASE_URL` 以外的資料庫連線變數（平台不會擋也不會改）
+  - 停機時間用索引數估：實測匯出 6 分鐘、匯入 54 分鐘，一張 62 個索引的表就佔 40 多分鐘
+  - 停止 App 後舊的執行個體最多約 15 分鐘才消失，期間仍在寫原庫；用寫入計數兩次相同確認靜止後才匯出
+  - 匯出、`aigo db import`、用匯入報告核對逐表列數、拿掉連線變數、綁定、啟動的順序與每步的驗證
+  - 驗收清單、依卡在哪一步的回退表、收尾與實際踩過的坑
+  - 匯入對角色的處理：擁有者換成 `tenant_owner`；表、sequence、function 上給 `anon`、`authenticated`、`service_role`、`PUBLIC` 的物件授權帶進來（專屬資料庫有這三個不能登入的角色），給其他角色的授權與預設權限不帶
+  - 盤點加一項：`public` 的物件引用專屬資料庫沒有的角色或 schema（例如 `DEFAULT auth.uid()`、指到 `auth.users` 的外鍵、policy 對象角色）時要先在來源端改掉，附兩個查詢
+  - Extension 由平台開通時裝在 `extensions` schema，匯入不安裝；`FORCE ROW LEVEL SECURITY` 的表匯入得進去，但之後匯出會被拒
+  - §2.2 切換由租戶拍板，平台只確認規格與資料庫就緒；附一份交給平台的切換前通知清單
+  - 還原演練至少要有一種：有 UAT 走 UAT，沒有就在本機 PostgreSQL 17 還原封存檔（附指令，含 `extensions` schema 的處理與 RLS 讀到 0 列的實際檢查）
+  - App 讀別的變數名稱時，「先讀原本的名字、沒有才讀 `DATABASE_URL`」的 Node.js／Python 範例
+  - 權限：匯入、狀態、查詢、工作台都要 `system.admin`，並拒絕服務帳號
+- `references/hosted-apps.md` §7.2 開頭加一行，指向這份文件
+- `references/reference-index.md`、`SKILL.md` 參考表各加一列
+
 ## 1.82.0
 
 ### 新增 AI Hub（平台內建 AI 與 AI Credit）的開發引用指引——全面實打、列出能力邊界與逐一模型清單

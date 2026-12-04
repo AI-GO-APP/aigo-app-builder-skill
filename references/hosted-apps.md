@@ -868,6 +868,9 @@ DNS、NAT、對端防火牆、憑證、資料存取規則照樣管，而規則 3
 
 > 以下是 **2026-09-21 對 Supabase 的實測與面板讀值**（外接庫灌正式資料那一輪，每一條都有人踩過），
 > 不是平台契約：埠數、上限、價格會變，用前自行複查。機制比數字重要。
+>
+> **要從外接 Supabase 搬到 AI GO 專屬資料庫**（租戶已開通專屬資料庫）：照 `references/supabase-to-dedicated-db.md` 做，
+> 不要用本節的 `pg_dump --no-owner --no-privileges` 做法自己搬。
 
 
 - **連 6543（交易模式 pooler），不要連 5432**：session pooler 每顆 Micro 只收 **15 條**，app 的連線池宣告
