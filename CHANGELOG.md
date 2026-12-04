@@ -5,10 +5,10 @@
 `references/supabase-to-dedicated-db.md` 有幾處寫成「沒驗證」或寫錯，對照平台與 CLI 程式碼後更正：
 
 - 新增「先確認有專屬資料庫」：只有專屬節點租戶有，正式環境由平台自動開通、租戶不能自己開，免費租戶預設沒有；用 `aigo db status` 看
-- `aigo db status --operation <id>` 只印表名、不印逐表列數：核對列數改成請平台提供
+- `aigo db status --operation <id>` 只印表名、不印逐表列數：改用匯入作業 API 的 `report.tables[].rows`，或請平台提供
 - 工作台 SQL Migration 以 `tenant_owner` 在一個交易裡執行、不過濾指令，授權 SQL 能跑；上限 256 KiB、時限約 30 分鐘、不能寫交易控制
-- 白名單 12 個 extension 開通時都會裝好，不用再問平台
-- 權限：`aigo db status` 不帶參數只要能用 Builder；所有 `aigo db` 指令都拒絕 Deploy Token
+- 白名單 12 個 extension 新開通的庫都會裝好，不用再問平台
+- 權限：`aigo db status` 不帶參數只要能用 Builder，且只印狀態不印規格；所有 `aigo db` 指令都拒絕 Deploy Token；session 過期會自動續一次
 - 升規格：改成「正式環境目前租戶不能自己調」
 
 ## 1.83.0
