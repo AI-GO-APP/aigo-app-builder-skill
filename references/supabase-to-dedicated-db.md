@@ -8,7 +8,7 @@
 > 這份只搬 `public` schema 的資料，那些功能要另外處理（檢查方式見 §2 第 3 項）。
 >
 > **來源**：2026-12-03～04 一個正式租戶的實際切換（48 張表、956 萬列、封存檔 2.1 GiB，停機 84 分鐘）
-> 與之前的 UAT 演練；2026-12-04 由第二個搬遷案對照後補上缺口。標「實測」的數字出自第一次切換，換一顆庫會不同。
+> 與之前的 UAT 演練；2026-12-04 由第二個搬遷案對照後補上缺口，同日重跑一次第二個搬遷案的模擬再補。標「實測」的數字出自第一次切換，換一顆庫會不同。
 
 ## 0. 先知道的硬限制
 
@@ -25,6 +25,7 @@
 | 需要停機 | 匯出前 App 必須完全停止，直到在專屬資料庫上啟動為止。 |
 | 匯入不能取消 | 送出後只能等它成功或失敗。失敗會整筆回滾，庫仍是空的，可以重跑。 |
 | 唯讀查詢有時間預算 | `aigo db query` 一次呼叫總共 60 秒。大表 `count(*)` 會逾時，核對列數要用匯入報告（§5 第 7 步）。 |
+| 只有平台內連得到 | 專屬資料庫沒有對外位址，平台外的程式不能用 PostgreSQL 連線直連。現在從平台外直連 Supabase 的程式，切換前要改寫（做法見 §2 第 6 項）。 |
 | 連線字串是機密 | Supabase 連線字串只放在本機檔案（權限 600），不貼進對話、票、commit。專屬資料庫的連線字串由平台注入，租戶拿不到也不需要。 |
 
 ## 1. 角色與權限
@@ -155,20 +156,58 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
          raise RuntimeError("no database url")
      ```
 
-     兩個都沒有時要讓 App 啟動失敗，不要退回寫死的預設值。原本的變數名稱只能出現在這一行，
-     程式其他地方（ORM 設定檔、migration 指令、排程腳本）要全部改成用這個值。
+     兩個都沒有時要讓 App 啟動失敗，不要退回寫死的預設值。原本的變數名稱只出現在讀連線的地方，
+     程式其他地方（ORM 設定檔、排程腳本）都改用讀出來的值。
+
+     **建表、改結構的 migration 不能用這個值**，要另寫一行，備援改讀 `DIRECT_URL`：
+
+     ```js
+     // Node.js：只給 migration 用
+     const migrationUrl = process.env.MYAPP_DATABASE_URL || process.env.DIRECT_URL;
+     if (!migrationUrl) throw new Error("no migration database url");
+     ```
+
+     ```python
+     # Python：只給 migration 用
+     migration_url = os.environ.get("MYAPP_DATABASE_URL") or os.environ.get("DIRECT_URL")
+     if not migration_url:
+         raise RuntimeError("no migration database url")
+     ```
+
+     Prisma 的 `schema.prisma` 寫不出備援：在啟動腳本裡照同樣順序把值設進 Prisma 讀的變數，再跑 `prisma migrate deploy`。
+
+     綁定後 `DATABASE_URL` 是 `tenant_app`，它不是表的擁有者，也不屬於 `tenant_owner`，
+     用它跑 `ALTER TABLE` 會被拒。只用一個備援的話，切換前看不出問題，切換後第一次開機跑 migration 才失敗。
    - **改程式要有原始碼，而且要是線上那一版**：本機或 repo 找不到時，可以用 `aigo hosted clone <空目錄> --app <App UUID> --profile db` 從平台下載（要帶 `--app`，不帶的話是用分享連結建副本；要用登入 session，Deploy Token 不行）。
      平台給的是目前上線部署的原始碼；上線那版沒留原始碼時，給的是最新一份已驗證的，不一定是線上那版。
      回 404 `source_revision_unavailable` 表示平台上沒有這個 App 可下載的原始碼版本，只能問最近一次部署這個 App 的人。
+     原因是部署時平台沒存原始碼：正式環境 2026-12-03（含）以前的部署都沒有；之後的部署，目錄裡沒有
+     `.aigo/hosted.json` 時也只上傳打包檔。
+     補救：請部署的人在線上那一版的原始碼目錄，用 aigo CLI 0.13.0 以上跑一次
+     `aigo hosted deploy --app <App UUID>`（原本部署用的登入或這個 App 的 Deploy Token 都可以）。
+     這次部署會把原始碼存上平台，之後就 clone 得到。注意三件事：
+     - 這是一次正式部署，會讓那個目錄的內容上線：目錄必須就是線上那一版，部署前先取得 App 負責人同意。
+     - 目錄已經綁了別的 App（有 `.aigo/hosted.json`）會被拒，換一個乾淨的目錄。
+     - 之後的部署都要在這個目錄做（或照樣帶 `--app`）。換回沒有 `.aigo/hosted.json` 的目錄或 CI 部署，
+       線上那版又沒有原始碼，clone 拿到的會是比線上舊的版本。
+
      拿到的程式要和線上部署的是同一版，太舊的話改完一部署，會蓋掉線上的新功能。**拿不到原始碼就不能切換**。
    - 綁定時要選連線字串格式：`libpq`（標準 PostgreSQL，node-postgres、psycopg 等）、`prisma`、`prisma-engine`。
      依 App 用的 driver 選。
-   - 綁定後 App 以 `tenant_app` 連線（`DATABASE_URL`），需要建表或改結構時用 `tenant_owner`（`DIRECT_URL`）。
-     App 開機會跑 DDL 的，要確認它在有 `DIRECT_URL` 時用那一條。
+   - 綁定後 App 以 `tenant_app` 連線（`DATABASE_URL`），建表或改結構用 `tenant_owner`（`DIRECT_URL`）。
+     App 開機會跑 DDL 的，照上面 migration 那一行處理。
    - 連線數：預設上限 `tenant_app` 60、`tenant_owner` 10。App 份數 × 每份連線池大小不能超過。
 6. **誰在寫這顆 Supabase**：App 本身、排程、外部 webhook、直接連 Supabase 的工具或本機腳本。
    停 App 只擋得住經過 App 的寫入，其餘要各自停。
-7. **部署流程會不會重設環境變數**：CI 或部署腳本若每次都寫 `DATABASE_URL`，搬完後會把舊值帶回來。先拿掉。
+   **專屬資料庫不能從平台外用 PostgreSQL 連線直連**：它沒有對外位址，也沒有外部帳號或 IP 白名單可以申請。
+   所以在平台外直連 Supabase 的程式（公司機器上的服務、排程、本機腳本），切換後就連不到。
+   這些要在切換前改成呼叫 App 的 API，或改寫成 Hosted App 跑在平台上：新的 App 也要各自綁定（§5 第 11 步），
+   綁到的是同一顆。專屬資料庫的 REST 入口要成員本人登入，不能給機器上的服務用。
+   沒改完不能切換。要一台一台問清楚，漏掉一台還在寫 Supabase 的機器，它寫的資料就不會進專屬資料庫。
+7. **部署流程會不會重設環境變數**：`aigo hosted deploy` 不送也不改環境變數，部署用的是後台當下存的設定。
+   要查的是 CI 或部署腳本有沒有另外寫環境變數：若每次都寫 `DATABASE_URL`，搬完後會把舊值帶回來。先拿掉。
+   也要查部署目錄（含 clone 下來的原始碼）裡的 `.env`、`.env.production` 這類檔案與 Dockerfile 的 `ENV`：
+   部署會把它們一起打包。裡面有資料庫連線的先刪掉再部署，否則切換時刪了平台上的變數，App 仍會照檔案連回 Supabase。
 
 盤點結果有任何一項不確定，先停下來問，不要帶著進切換。
 
@@ -404,5 +443,6 @@ App 名稱：
 - **指令裡的 `!`**：zsh 會把 `!~` 這類字元當成歷史展開，SQL 被改掉。寫成不含 `!` 的形式（例如 `NOT LIKE`），
   或把 SQL 放進檔案用 `--file`。
 - **App 讀的變數名稱不同、原始碼又找不到**：盤點與試跑都做完了，切換卡在改不了程式（§2 第 5 項）。盤點時先確認拿得到原始碼。
+- **平台外的機器直連 Supabase**：公司機器上的服務和本機腳本直接連資料庫，盤點時才發現。專屬資料庫不能從平台外連，這些程式要先改寫，改完才能切換（做法見 §2 第 6 項）。
 - **Profile 存著 Deploy Token**：`aigo db status` 直接被拒。另開一個 Profile 登入（§1），不要登出原本那個，否則部署要重新設 token。
 - **CLI session 過期**：匯入跑到一半 session 過期不影響匯入本身；之後的指令自動續期失敗時要重新登入。

@@ -1,3 +1,14 @@
+## 1.84.3
+
+### 專屬資料庫搬遷：重跑第二個搬遷案的模擬，補上四個缺口
+
+2026-12-04 再用全新 session 扮演第二個搬遷案的租戶重跑一次，照 `references/supabase-to-dedicated-db.md` 走到「等開發者改程式」為止。以下四處是文件沒寫、agent 只能自己推，或要去問平台的地方。
+
+- §2 第 5 項：原本寫「原本的變數名稱只能出現在這一行，migration 指令也改用這個值」，照做的話 migration 會在切換後以 `tenant_app` 跑，而 `tenant_app` 不是表的擁有者，`ALTER TABLE` 會被拒。改成 migration 另寫一行，備援讀 `DIRECT_URL`，附 Node.js、Python 範例與 Prisma 的做法
+- §2 第 5 項：`source_revision_unavailable` 補上原因（正式環境 2026-12-03（含）以前的部署、或目錄沒有 `.aigo/hosted.json` 的部署，平台都沒存原始碼）與補救方式：請部署的人在線上那一版的目錄，用 aigo CLI 0.13.0 以上跑一次 `aigo hosted deploy --app <App UUID>`，部署前取得 App 負責人同意，之後都在同一個目錄部署
+- §2 第 6 項、§0、§9：專屬資料庫不能從平台外用 PostgreSQL 連線直連。在平台外直連 Supabase 的程式要在切換前改成呼叫 App 的 API，或改寫成 Hosted App（各自綁定）；REST 入口要成員本人登入，不能給機器上的服務用
+- §2 第 7 項：寫明 `aigo hosted deploy` 不送也不改環境變數，要查的是 CI、部署腳本，以及會被一起打包的 `.env` 類檔案與 Dockerfile 的 `ENV`
+
 ## 1.84.2
 
 ### 專屬資料庫搬遷：「RLS 開著但 0 條 policy」改成兩個選項並列
