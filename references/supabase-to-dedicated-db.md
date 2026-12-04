@@ -14,24 +14,28 @@
 
 | 限制 | 內容 |
 |---|---|
+| 先確認有專屬資料庫 | 只有專屬節點租戶有專屬資料庫。正式環境由平台自動開通，租戶不能自己開；免費租戶預設沒有。用 `aigo db status` 看：沒有就先問平台，不要往下做。 |
 | 目標必須是空的 | `aigo db import` 只接受空的資料庫。匯入成功後不能再匯一次；平台沒有清空重來的入口，要重來只能請平台刪掉重開（正式環境要等至少 24 小時）。 |
 | 封存檔上限 | 5 GiB。用 `pg_dump -Fc`（有壓縮）。平台也收 tar，但 tar 不壓縮，同一顆庫會大好幾倍，容易超過上限。純 SQL 檔不收。 |
 | 平台只注入兩個變數 | 綁定後平台注入 `DATABASE_URL` 與 `DIRECT_URL`，沒有別的名字。App 讀的是其他名稱的變數時，**要先改程式並部署**，才能切換（§2 第 5 項）。 |
 | Extension 白名單 | 匯入只接受這 12 個：`pgcrypto`、`uuid-ossp`、`citext`、`pg_trgm`、`hstore`、`ltree`、`unaccent`、`btree_gin`、`btree_gist`、`vector`、`pg_bigm`、`pg_stat_statements`。用到其他的要先問平台。 |
 | 匯入不給 `tenant_app` 授權、保留 RLS | 匯入後的表**沒有**給 `tenant_app` 的授權（給 Supabase 三個角色與 `PUBLIC` 的授權會帶進來，見 §3 第 1 步），RLS 開關照原樣保留。不處理的話 App 會讀不到資料（§5 第 8 步）。帶 `FORCE ROW LEVEL SECURITY` 的表匯入得進去，但之後要從專屬資料庫匯出時會被拒，先在來源端取消。 |
-| 起始規格固定 | 每個租戶的專屬資料庫開通時都是最小機型、20 GB 空間，連線上限 `tenant_app` 60、`tenant_owner` 10。**租戶的 Dashboard 沒有升規格或加大空間的入口**，要調整只能請平台團隊做（§2.1）。 |
+| 起始規格固定 | 每個租戶的專屬資料庫開通時都是最小機型、20 GB 空間，連線上限 `tenant_app` 60、`tenant_owner` 10。**正式環境目前租戶不能自己升規格或加大空間**，要調整只能請平台團隊做（§2.1）。 |
 | 需要停機 | 匯出前 App 必須完全停止，直到在專屬資料庫上啟動為止。 |
 | 匯入不能取消 | 送出後只能等它成功或失敗。失敗會整筆回滾，庫仍是空的，可以重跑。 |
-| 唯讀查詢有時間預算 | `aigo db query` 一次呼叫總共 60 秒。大表 `count(*)` 會逾時，核對列數要用匯入報告（§6）。 |
+| 唯讀查詢有時間預算 | `aigo db query` 一次呼叫總共 60 秒。大表 `count(*)` 會逾時，核對列數要用匯入報告（§5 第 7 步）。 |
 | 連線字串是機密 | Supabase 連線字串只放在本機檔案（權限 600），不貼進對話、票、commit。專屬資料庫的連線字串由平台注入，租戶拿不到也不需要。 |
 
 ## 1. 角色與權限
 
 - 停止／啟動 App：App 建立者或有 `system.admin` 的成員，用登入 session（Deploy Token 會被拒）。
 - 綁定資料庫：另需 `system.tenant_settings`。
+- `aigo db status`（不帶參數）：能用 Builder 的成員都可以看資料庫狀態（只印狀態，不印規格）。它接著查的「最近一次匯入匯出」要
+  `system.admin`：沒有這個權限時，會先印出狀態，最後再報權限錯誤。
 - `aigo db import`、`aigo db status --operation <id>`、`aigo db query`、`aigo db stats`、Dashboard 資料庫工作台：都要 `system.admin`。
   除了 `stats`，其餘也會拒絕服務帳號（service account），要用成員本人的登入 session。
-- CLI 登入 session 只有 60 分鐘、不會自動續期。匯入可能超過 60 分鐘，後面的步驟要重新 `aigo login`。
+- 所有 `aigo db` 指令都只接受 CLI 登入 session：環境變數 `AIGO_DEPLOY_TOKEN` 有設定（即使是空值），或目前的 Profile 存有 Deploy Token 時，都會拒絕執行。
+- CLI 登入 session 只有 60 分鐘。`aigo db` 指令遇到過期會自動續一次；續不了就要重新 `aigo login`。
 
 ## 2. 事前盤點（不停機，可提前數天做）
 
@@ -43,7 +47,7 @@
 2. **Extension**：`SELECT extname, extnamespace::regnamespace FROM pg_extension`。專屬資料庫的 extension 由平台在開通時裝在
    `extensions` schema，匯入不會替你安裝。來源的 extension 裝在 `public`（`extnamespace` 是 `public`）時，`public` 的表會
    引用 `public.<型別或函式>`，依 PostgreSQL 的規則匯入會失敗（推論，沒有實跑過）：先在來源端搬到 `extensions` schema，或請平台確認做法。
-   App 實際用到的 extension（例如 `vector`、`pg_trgm`）目標庫有沒有裝，寫進 §2.2 清單第 4 項問平台；
+   §0 白名單的 12 個，新開通的庫都會裝好（正式環境與 UAT 相同；較早開通的庫可能少了 `pg_stat_statements`）。用到白名單以外的，寫進 §2.2 清單第 4 項問平台；
    `pg_cron` 這類 Supabase 內的排程不會跟著搬。
 3. **`public` 以外的東西**：匯出只帶 `public`。`auth`、`storage`、`vault` 這些 schema 每個 Supabase 專案都有，
    存在不代表有在用，要看裡面有沒有資料：`auth.users` 與 `storage.objects` 的列數、`pg_publication_tables`
@@ -139,7 +143,7 @@
 ### 2.1 規格夠不夠：算好再請平台調整
 
 起始規格是固定的（§0），資料量或連線數超過就要在切換**之前**請平台團隊調整。agent 不要自己找入口，
-也不要叫使用者去 Dashboard 找：那裡沒有。把下面三個數字量好，連同預計切換日一起交給平台：
+也不要叫使用者去 Dashboard 找：正式環境那裡沒有。把下面三個數字量好，連同預計切換日一起交給平台：
 
 1. **資料量**：Supabase 上的 `SELECT pg_size_pretty(pg_database_size(current_database()))`，以及最近的成長速度。
    超過 20 GB 一定放不下；接近時也要先加大，因為匯入建索引需要額外空間。
@@ -148,7 +152,7 @@
 3. **負載**：有大表全表掃描、向量搜尋或長時間批次的，直接說明，讓平台判斷機型。
 
 平台調整空間後要等一段時間才能再調，所以**至少提前一天**提出，不要排在切換當天。
-平台回覆調整完成後，用 `aigo db status` 與 `aigo db stats` 確認規格，再進 §3。
+平台回覆調整完成後，用 `aigo db stats` 確認空間與連線上限（它不顯示機型，機型以平台回覆為準），再進 §3。
 
 ### 2.2 誰決定切換、怎麼通知平台
 
@@ -269,12 +273,17 @@ App 名稱：
    - 記下 operation id。用 `aigo db status --operation <id>` 看進度，等到 `succeeded`。
    - 失敗：整筆回滾，庫仍是空的。讀失敗原因，修正後可重跑；決定不做就直接跳到「回退」。
    - 回 `outcome_unknown`：**不要重跑**，找平台確認實際結果。
-7. **核對列數**：匯入報告有逐表列數（`aigo db status --operation <id>`；看不到逐表數字就請平台提供）。
+7. **核對列數**：平台的匯入報告有逐表列數，但 `aigo db status --operation <id>` 目前只印表名、不印列數，也沒有 `--json`。
+   逐表列數有兩種拿法：用 `system.admin` 成員的登入 session 呼叫
+   `GET /api/v1/tenant/compute/database/transfers/{operation_id}`，回應的 `report.tables[].rows` 就是逐表列數；`report` 是空的就請平台提供。先確認表名清單與盤點一致。
    和 Supabase 上的逐表 `count(*)` 比對，必須完全相同（分割母表在 Supabase 會多算一行，等於各分割的總和）。
    不同就停下來，不要往下。
 8. **授權與 RLS**（App 啟動前一定要做完）。匯入後的表屬於 `tenant_owner`，`tenant_app` 自己沒有任何授權（只有所有角色共有的 `PUBLIC` 授權）。兩種做法擇一：
    - App 自己在開機時用 `DIRECT_URL`（`tenant_owner`）授權。來源那次切換是這樣做的。
-   - 在 Dashboard 的資料庫工作台用 SQL Migration 執行。這條路在來源的切換中沒有用過，先在 UAT 試。
+   - 在 Dashboard 的資料庫工作台用 SQL Migration 執行。它以 `tenant_owner` 身分、在一個交易裡執行整段 SQL，
+     不過濾指令，所以 GRANT 與關閉 RLS 都能跑；整段最多 256 KiB、時限約 30 分鐘，不能寫 `BEGIN`／`COMMIT`。
+     同一個版本號送不同內容會被拒。CLI 的 `aigo db query` 只能唯讀查詢，不能跑這段。
+     這條路在來源的切換中沒有實際用過。
 
    ```sql
    GRANT USAGE ON SCHEMA public TO tenant_app;
@@ -336,7 +345,7 @@ App 名稱：
 - **只估了匯出時間**：匯出 6 分鐘，匯入 54 分鐘。停機公告要用匯入時間估。
 - **漏掉第二個連線變數**：App 另有一個長工作專用的連線變數指向 Supabase。平台不認得它，
   若沒有一併刪除，App 會一半連新庫、一半連舊庫。
-- **用 `aigo db query` 數大表**：超過 60 秒預算逾時。改用匯入報告的逐表列數。
+- **用 `aigo db query` 數大表**：超過 60 秒預算逾時。改用匯入報告的逐表列數（見 §5 第 7 步）。
 - **指令裡的 `!`**：zsh 會把 `!~` 這類字元當成歷史展開，SQL 被改掉。寫成不含 `!` 的形式（例如 `NOT LIKE`），
   或把 SQL 放進檔案用 `--file`。
-- **CLI session 過期**：匯入跑到一半 session 過期不影響匯入本身，但之後的指令要重新登入。
+- **CLI session 過期**：匯入跑到一半 session 過期不影響匯入本身；之後的指令自動續期失敗時要重新登入。
