@@ -34,7 +34,8 @@
 
 ## 2. 事前盤點（不停機，可提前數天做）
 
-對 Supabase 只執行 SELECT。
+盤點對 Supabase 只執行 SELECT。盤點發現要在來源端改的東西（搬 extension、改 policy 或預設值），是另外的變更：
+會寫進正在運作的正式庫，可能弄壞沒寫 schema 的引用，要先取得 App 負責人同意、在試跑前做完。
 
 1. **大小與表數**：`pg_database_size`、`public` 的表數、各表列數估計、**每張表的索引數**。
    索引數決定匯入時間（§5）。
@@ -95,6 +96,10 @@
            NOT IN ('public', 'pg_catalog', 'extensions', 'information_schema')
      ORDER BY 1, 2;
      ```
+
+     第二個查詢不看 `extensions` schema，不在 §0 白名單內的 extension 靠第 2 項檢查。
+     函式內文裡寫的 `auth.*` 查不到，匯入也不會擋，要到執行時才報錯：用
+     `SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND prosrc LIKE '%auth.%'` 找出來一起改。
    - **`force` 為 true**：匯入照樣成功，但之後要從專屬資料庫匯出時會被拒。先在來源端取消。
 5. **App 怎麼用連線**：
    - 列出所有帶資料庫連線的環境變數。不只 `DATABASE_URL`，也找 `*_DATABASE_URL`、`SUPABASE_DB_URL`、
