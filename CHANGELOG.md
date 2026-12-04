@@ -16,8 +16,8 @@ skill 原本只寫了外接 Supabase 的營運注意（`hosted-apps.md` §7.2）
   - 停止 App 後舊的執行個體最多約 15 分鐘才消失，期間仍在寫原庫；用寫入計數兩次相同確認靜止後才匯出
   - 匯出、`aigo db import`、用匯入報告核對逐表列數、拿掉連線變數、綁定、啟動的順序與每步的驗證
   - 驗收清單、依卡在哪一步的回退表、收尾與實際踩過的坑
-  - 匯入對角色的處理：擁有者換成 `tenant_owner`；表、sequence、function 上給 `anon`、`authenticated`、`service_role`、`PUBLIC` 的授權帶進來（專屬資料庫有這三個不能登入的角色），給其他角色的授權與預設權限不帶
-  - 盤點加一項：policy 對象角色或條件引用專屬資料庫沒有的東西（例如 `auth.uid()`）時要先在來源端改掉
+  - 匯入對角色的處理：擁有者換成 `tenant_owner`；表、sequence、function 上給 `anon`、`authenticated`、`service_role`、`PUBLIC` 的物件授權帶進來（專屬資料庫有這三個不能登入的角色），給其他角色的授權與預設權限不帶
+  - 盤點加一項：`public` 的物件引用專屬資料庫沒有的角色或 schema（例如 `DEFAULT auth.uid()`、指到 `auth.users` 的外鍵、policy 對象角色）時要先在來源端改掉，附兩個查詢
   - Extension 由平台開通時裝在 `extensions` schema，匯入不安裝；`FORCE ROW LEVEL SECURITY` 的表匯入得進去，但之後匯出會被拒
   - §2.2 切換由租戶拍板，平台只確認規格與資料庫就緒；附一份交給平台的切換前通知清單
   - 還原演練至少要有一種：有 UAT 走 UAT，沒有就在本機 PostgreSQL 17 還原封存檔（附指令，含 `extensions` schema 的處理與 RLS 讀到 0 列的實際檢查）

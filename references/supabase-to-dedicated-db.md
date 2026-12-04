@@ -39,7 +39,8 @@
 1. **大小與表數**：`pg_database_size`、`public` 的表數、各表列數估計、**每張表的索引數**。
    索引數決定匯入時間（§5）。
 2. **Extension**：`SELECT extname, extnamespace::regnamespace FROM pg_extension`。專屬資料庫的 extension 由平台在開通時裝在
-   `extensions` schema，匯入不會替你安裝：封存檔用到的 extension 必須已經裝好，而且也在 `extensions` schema，否則匯入失敗。
+   `extensions` schema，匯入不會替你安裝。來源的 extension 裝在 `public`（`extnamespace` 是 `public`）時，`public` 的表會
+   引用 `public.<型別或函式>`，依 PostgreSQL 的規則匯入會失敗（推論，沒有實跑過）：先在來源端搬到 `extensions` schema，或請平台確認做法。
    App 實際用到的 extension（例如 `vector`、`pg_trgm`）目標庫有沒有裝，寫進 §2.2 清單第 4 項問平台；
    `pg_cron` 這類 Supabase 內的排程不會跟著搬。
 3. **`public` 以外的東西**：匯出只帶 `public`。`auth`、`storage`、`vault` 這些 schema 每個 Supabase 專案都有，
@@ -60,15 +61,39 @@
      搬過去後 `tenant_app` 每張這種表都讀到 0 列，而且不會報錯。要在啟動前處理（§5 第 8 步）。
    - **RLS 開著且有 policy**：policy 會照原樣搬過去，但多半寫給 `authenticated` 等角色，對 `tenant_app` 不成立。
      要先改 App 或改 policy。
-   - **policy 引用專屬資料庫沒有的東西**：policy 的對象角色不在 `anon`、`authenticated`、`service_role`、`PUBLIC`
-     之內（例如 `supabase_auth_admin`），或條件用到 `auth.uid()` 這類 `auth` schema 的函式。專屬資料庫沒有這些，
-     依 PostgreSQL 的規則建立 policy 會失敗，整筆匯入跟著失敗（這一點是推論，沒有實跑過）。先在來源端改掉或刪掉這些 policy：
+   - **引用專屬資料庫沒有的東西**：專屬資料庫沒有 Supabase 的 `auth`、`storage` 等 schema，也只有
+     `anon`、`authenticated`、`service_role` 三個 Supabase 角色。`public` 裡的物件只要引用到這些以外的東西，
+     依 PostgreSQL 的規則就建不起來，整筆匯入跟著失敗（這一點是推論，沒有實跑過）。常見的是欄位預設值
+     `DEFAULT auth.uid()`、policy 條件用 `auth.uid()`、指到 `auth.users` 的外鍵、查 `auth` 表的 view。兩個查詢都要是 0 列，
+     不是就先在來源端改掉：
 
      ```sql
-     SELECT schemaname, tablename, policyname, roles, qual, with_check
-     FROM pg_policies WHERE schemaname = 'public'
-       AND (NOT roles <@ ARRAY['anon', 'authenticated', 'service_role', 'public']::name[]
-            OR qual LIKE '%auth.%' OR with_check LIKE '%auth.%');
+     -- policy 的對象角色不在專屬資料庫上
+     SELECT tablename, policyname, roles FROM pg_policies
+     WHERE schemaname = 'public'
+       AND NOT roles <@ ARRAY['anon', 'authenticated', 'service_role', 'public']::name[];
+     ```
+
+     ```sql
+     -- public 的表與 view 引用其他 schema 的函式、表或型別（extensions 除外）
+     SELECT DISTINCT r.relname AS table_or_view,
+            pg_describe_object(d.classid, d.objid, d.objsubid) AS object,
+            pg_describe_object(d.refclassid, d.refobjid, 0) AS uses
+     FROM pg_depend d
+     LEFT JOIN pg_proc p ON d.refclassid = 'pg_proc'::regclass AND p.oid = d.refobjid
+     LEFT JOIN pg_class rc ON d.refclassid = 'pg_class'::regclass AND rc.oid = d.refobjid
+     LEFT JOIN pg_type rt ON d.refclassid = 'pg_type'::regclass AND rt.oid = d.refobjid
+     LEFT JOIN pg_attrdef ad ON d.classid = 'pg_attrdef'::regclass AND ad.oid = d.objid
+     LEFT JOIN pg_rewrite rw ON d.classid = 'pg_rewrite'::regclass AND rw.oid = d.objid
+     LEFT JOIN pg_trigger tg ON d.classid = 'pg_trigger'::regclass AND tg.oid = d.objid
+     LEFT JOIN pg_policy po ON d.classid = 'pg_policy'::regclass AND po.oid = d.objid
+     LEFT JOIN pg_constraint co ON d.classid = 'pg_constraint'::regclass AND co.oid = d.objid
+     JOIN pg_class r ON r.oid = coalesce(ad.adrelid, rw.ev_class, tg.tgrelid, po.polrelid, co.conrelid,
+                                         CASE WHEN d.classid = 'pg_class'::regclass THEN d.objid END)
+     WHERE r.relnamespace = 'public'::regnamespace
+       AND coalesce(p.pronamespace, rc.relnamespace, rt.typnamespace)::regnamespace::text
+           NOT IN ('public', 'pg_catalog', 'extensions', 'information_schema')
+     ORDER BY 1, 2;
      ```
    - **`force` 為 true**：匯入照樣成功，但之後要從專屬資料庫匯出時會被拒。先在來源端取消。
 5. **App 怎麼用連線**：
@@ -159,7 +184,7 @@ App 名稱：
    `chmod 600`。不要把連線字串寫在指令列上，它會留在 shell 歷史。記下耗時與檔案大小。
    不必加 `--no-owner`／`--no-privileges`，平台匯入時會這樣處理：
    - 表的擁有者一律換成 `tenant_owner`。
-   - 表、sequence、function 上給 `anon`、`authenticated`、`service_role`、`PUBLIC` 的授權**會帶進來**（Supabase 上通常每張表都有）。
+   - 表（含欄位層級）、sequence、function、型別、schema 上給 `anon`、`authenticated`、`service_role`、`PUBLIC` 的授權**會帶進來**（Supabase 上通常每張表都有）。
      預設權限（`ALTER DEFAULT PRIVILEGES`）不會帶；`public` schema 本身的授權由平台重設。
    - 給其他角色（例如 `postgres`、`supabase_admin`）的授權直接丟掉。
    - 給 `tenant_app` 的授權不會有，要自己補（§5 第 8 步）。
@@ -187,7 +212,7 @@ App 名稱：
        `DROP SCHEMA public` 時一起跑 `CREATE SCHEMA extensions; CREATE EXTENSION <名稱> SCHEMA extensions;`，再還原一次。
        用到的 extension 要確認在 §0 白名單內，並寫進 §2.2 清單第 4 項。`postgres:17` 映像檔沒有 `vector` 與 `pg_bigm`：
        用到 `vector` 改用 `pgvector/pgvector:pg17` 映像檔；用到 `pg_bigm` 的，本機演練做不了，要走 UAT。
-     - 本機是以超級使用者還原，而且有 `postgres` 角色，所以 §2 第 4 項「policy 引用專屬資料庫沒有的東西」在本機**不一定會失敗**。
+     - 本機是以超級使用者還原，而且有 `postgres` 角色，所以 §2 第 4 項「引用專屬資料庫沒有的東西」在本機**不一定會失敗**。
        那一項以該處的查詢為準。
      - 表數：`SELECT count(*) FROM pg_tables WHERE schemaname = 'public'` 要等於盤點的表數。
      - RLS：挑一張盤點時「RLS 開著、0 條 policy」的表，先 `GRANT SELECT ON public.<表> TO tenant_app;`，再
