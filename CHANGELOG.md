@@ -25,6 +25,8 @@
 - 新增 eval `evals/scenarios/hosted-db-placement.json`：測 agent 會不會先查專屬資料庫、兩個分支都講對、共用資料留平台表
 - `SKILL.md` 由 521 行變成 523 行
 
+- 審查後補正：`tenant_owner` 建的表平台已預設授權給 `tenant_app`（匯入的表例外）；`tenant_database_not_ready` 不一定重試會好；綁定相關錯誤碼 `env_conflicts_with_database`、`reserved_by_database_binding`；拿掉「用戶堅持長期外接原 DB 就照做」
+
 ## 1.83.0
 
 ### 新增 Hosted App 資料庫從外接 Supabase 搬到 AI GO 專屬資料庫的流程

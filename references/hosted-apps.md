@@ -887,9 +887,10 @@ Hosted App 讓其他 App 打 HTTP 過去——這是明文禁止的反模式，�
 | **短期過渡：暫連原 DB 的 HTTPS 介面** | 僅限分批遷移期間，計畫中**必須明寫遷移終點**（哪一批遷完就切斷）；沒有終點的「先這樣跑」不接受 | 只有當原 DB 有**走 443 的 HTTPS 介面**（Supabase REST／Neon、PlanetScale 的 HTTP driver／自架 API 層）才技術可行；程式仍要從連線字串改成 HTTP 呼叫 |
 | **`/data` 放非業務資料** | 只放快取、暫存檔、衍生產物——**業務資料不可落在 `/data`** | 10 GiB EFS；⚠️ **max-scale 平台常數為 2**（同前述原始碼核對），可能同時跑兩個實例，共享 EFS 上的 SQLite 併發寫有鎖定風險；clone 不帶 `/data`（§7） |
 
-用戶堅持長期外接原 DB 或把業務資料放 `/data` 時：如實說明這偏離平台預期行為
+用戶堅持把業務資料放 `/data` 時：如實說明這偏離平台預期行為
 （資料進不了平台功能、其他 App 用不到、平台也不備援它），確認後照做，
-但在計畫文件中留下記錄。
+但在計畫文件中留下記錄。用戶要長期外接原 DB 時不照做：外接庫只能當搬遷來源，
+或在有遷移終點的前提下走上表的 HTTPS 介面過渡（規則 32）。
 
 ### 7.2 租戶的專屬資料庫
 
@@ -906,11 +907,14 @@ Custom App、ERP 模組或其他平台功能要讀的資料仍放平台表。
   （另有 `prisma`、`prisma-engine`；怎麼選與所需權限見 `supabase-to-dedicated-db.md` §1、§2 第 5 項）。
   綁定後平台注入 `DATABASE_URL`（角色 `tenant_app`）與 `DIRECT_URL`（角色 `tenant_owner`，建表、改結構、migration 用）。
   - app env 裡已有 `DATABASE_URL` 或 `DIRECT_URL` 時，綁定會被拒：先在「環境變數」tab 拿掉
-  - 回 `tenant_database_not_ready`：資料庫還沒準備好，等一下再試
+  - 回 `tenant_database_not_ready`：先 `aigo db status`。資料庫狀態是 ready、只是有作業在跑時等一下再試；
+    沒有資料庫、狀態不是 ready 或正在關閉時，重試不會好，要問平台
   - 平台只注入這兩個名字。程式讀別的變數名稱時，先改程式並部署
 - **schema 與 migration**：部署流程沒有 release 這一步（§3.2）。用 Dashboard 資料庫工作台的 SQL Migration（以 `tenant_owner` 執行），
   或在 app 內以 `DIRECT_URL` 執行；在 app 內跑的要做成冪等並加 DB 鎖，最多 2 個實例可能同時啟動（§2）。
-- **授權是租戶的責任**：表要自己 GRANT 給 `tenant_app`；RLS 與 app 使用者的授權由租戶設計，平台不執法。
+- **授權是租戶的責任**：`tenant_owner` 建的表、sequence、function，平台已預設給 `tenant_app` 讀寫與執行權；
+  要收窄（例如唯讀、RLS）與 app 使用者的授權由租戶設計，平台不執法。用 `aigo db import` 匯入的表例外，要自己補授權
+  （`supabase-to-dedicated-db.md` §5 第 8 步）。
   直接下的 SQL 不在平台稽核範圍內。
 - **工具**：`aigo db import`／`export`／`status`／`query`／`stats`，以及 Dashboard 資料庫工作台（查詢、SQL Migration）。
 - **規格**：開通時是最小機型、20 GB、連線上限 `tenant_app` 60／`tenant_owner` 10。正式環境目前只有平台能調整規格
@@ -1126,8 +1130,9 @@ echo | openssl s_client -connect app.example.com:443 -servername app.example.com
 | 「Knative Service 未能就緒…ksvc ready 逾時（2m0s）」但 runtime-logs 顯示 Ready | 框架綁到 pod 名稱不綁 loopback | `ENV HOSTNAME=0.0.0.0`（§2 綁定介面陷阱）；訊息裡的「未聽 PORT」是錯方向 |
 | 容器內打 `/api/v1/data-center/...` 回 401 `Invalid authentication token` | 路徑少了 `/open` 前綴 | 改 `/api/v1/open/data-center/...`（§5），不是憑證問題 |
 | `/open/proxy/{table}` 403「App 未被授權存取表」 | 整合尚未引用該預設表 | `POST /refs/apps/{整合 id}` 或 UI 加引用（§5），立即生效 |
-| `tenant_database_not_ready`（`PUT /{id}/database-binding`） | 租戶的專屬資料庫還沒準備好 | 等一下再試，重試會好（§7.2） |
-| 綁定專屬資料庫被拒，app env 裡有 `DATABASE_URL` 或 `DIRECT_URL` | 平台不蓋掉 env 裡既有的這兩個 key | 在「環境變數」tab 拿掉這兩個 key 再綁；只重試不會好（§7.2） |
+| `tenant_database_not_ready`（`PUT /{id}/database-binding`） | 沒有專屬資料庫、狀態不是 ready、正在關閉，或有資料庫作業在跑 | 先 `aigo db status`：只是有作業在跑就等一下再試；其他情況重試不會好，問平台（§7.2） |
+| `env_conflicts_with_database`（409，`PUT /{id}/database-binding`） | app env 裡還有 `DATABASE_URL` 或 `DIRECT_URL` | 在「環境變數」tab 拿掉這兩個 key 再綁；只重試不會好（§7.2） |
+| `reserved_by_database_binding`（422，`PUT /{id}/runtime-settings`） | 已綁定專屬資料庫，又想自己設 `DATABASE_URL` 或 `DIRECT_URL` | 不要設；這兩個由平台注入。要改連別的庫先解除綁定（§7.2） |
 | 409 `DOMAIN_HOSTNAME_TAKEN`「此網域已被使用」（`POST /{id}/domains`） | hostname 全平台唯一，已綁在別的 App（含別的租戶）；也可能是自己解除後卡在 `releasing` 的那筆 | 重試無用；查是誰綁的，或換 hostname（§9） |
 | 422「請改用 Gateway API 建立網域」 | `POST /{id}/domains` 送了 `kind: gateway` | 改走 `/api/v1/hosted-app-gateways`（§11 末） |
 | 422（`POST /{id}/domains`，訊息提到 hostname） | body 欄位寫成 `domain`，或 hostname 是平台網域／IP／萬用字元／單一 label | 欄位是 `hostname`；換成自己的網域（§9） |
