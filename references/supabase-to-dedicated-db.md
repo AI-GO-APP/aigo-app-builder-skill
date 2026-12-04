@@ -17,7 +17,7 @@
 | 封存檔上限 | 5 GiB。用 `pg_dump -Fc`（有壓縮）。平台也收 tar，但 tar 不壓縮，同一顆庫會大好幾倍，容易超過上限。純 SQL 檔不收。 |
 | 平台只注入兩個變數 | 綁定後平台注入 `DATABASE_URL` 與 `DIRECT_URL`，沒有別的名字。App 讀的是其他名稱的變數時，**要先改程式並部署**，才能切換（§2 第 5 項）。 |
 | Extension 白名單 | 匯入只接受這 12 個：`pgcrypto`、`uuid-ossp`、`citext`、`pg_trgm`、`hstore`、`ltree`、`unaccent`、`btree_gin`、`btree_gist`、`vector`、`pg_bigm`、`pg_stat_statements`。用到其他的要先問平台。 |
-| 匯入不帶授權、保留 RLS | 匯入後的表**沒有**給 `tenant_app` 的權限，RLS 開關照原樣保留。不處理的話 App 會讀不到資料（§5 第 8 步）。帶 `FORCE ROW LEVEL SECURITY` 的表要先在來源端取消。 |
+| 匯入不給 `tenant_app` 授權、保留 RLS | 匯入後的表**沒有**給 `tenant_app` 的授權（給 Supabase 三個角色與 `PUBLIC` 的授權會帶進來，見 §3 第 1 步），RLS 開關照原樣保留。不處理的話 App 會讀不到資料（§5 第 8 步）。帶 `FORCE ROW LEVEL SECURITY` 的表匯入得進去，但之後要從專屬資料庫匯出時會被拒，先在來源端取消。 |
 | 起始規格固定 | 每個租戶的專屬資料庫開通時都是最小機型、20 GB 空間，連線上限 `tenant_app` 60、`tenant_owner` 10。**租戶的 Dashboard 沒有升規格或加大空間的入口**，要調整只能請平台團隊做（§2.1）。 |
 | 需要停機 | 匯出前 App 必須完全停止，直到在專屬資料庫上啟動為止。 |
 | 匯入不能取消 | 送出後只能等它成功或失敗。失敗會整筆回滾，庫仍是空的，可以重跑。 |
@@ -28,8 +28,8 @@
 
 - 停止／啟動 App：App 建立者或有 `system.admin` 的成員，用登入 session（Deploy Token 會被拒）。
 - 綁定資料庫：另需 `system.tenant_settings`。
-- `aigo db import`／`status`／`query`、`aigo db stats`、Dashboard 資料庫工作台：都要 `system.admin`，
-  匯入、狀態、查詢與工作台另外會拒絕服務帳號（service account），要用成員本人的登入 session。
+- `aigo db import`、`aigo db status --operation <id>`、`aigo db query`、`aigo db stats`、Dashboard 資料庫工作台：都要 `system.admin`。
+  除了 `stats`，其餘也會拒絕服務帳號（service account），要用成員本人的登入 session。
 - CLI 登入 session 只有 60 分鐘、不會自動續期。匯入可能超過 60 分鐘，後面的步驟要重新 `aigo login`。
 
 ## 2. 事前盤點（不停機，可提前數天做）
@@ -38,8 +38,10 @@
 
 1. **大小與表數**：`pg_database_size`、`public` 的表數、各表列數估計、**每張表的索引數**。
    索引數決定匯入時間（§5）。
-2. **Extension**：`SELECT extname FROM pg_extension`。App 實際用到的 extension（例如 `vector`、`pg_trgm`）
-   專屬資料庫有沒有，先問平台；`pg_cron` 這類 Supabase 內的排程不會跟著搬。
+2. **Extension**：`SELECT extname, extnamespace::regnamespace FROM pg_extension`。專屬資料庫的 extension 由平台在開通時裝在
+   `extensions` schema，匯入不會替你安裝：封存檔用到的 extension 必須已經裝好，而且也在 `extensions` schema，否則匯入失敗。
+   App 實際用到的 extension（例如 `vector`、`pg_trgm`）目標庫有沒有裝，寫進 §2.2 清單第 4 項問平台；
+   `pg_cron` 這類 Supabase 內的排程不會跟著搬。
 3. **`public` 以外的東西**：匯出只帶 `public`。`auth`、`storage`、`vault` 這些 schema 每個 Supabase 專案都有，
    存在不代表有在用，要看裡面有沒有資料：`auth.users` 與 `storage.objects` 的列數、`pg_publication_tables`
    （Realtime）、有沒有外鍵從 `public` 指到其他 schema。任何一項不是 0 就屬於「不適用」，先停下來。
@@ -58,7 +60,17 @@
      搬過去後 `tenant_app` 每張這種表都讀到 0 列，而且不會報錯。要在啟動前處理（§5 第 8 步）。
    - **RLS 開著且有 policy**：policy 會照原樣搬過去，但多半寫給 `authenticated` 等角色，對 `tenant_app` 不成立。
      要先改 App 或改 policy。
-   - **`force` 為 true**：匯入會被拒，先在來源端取消。
+   - **policy 引用專屬資料庫沒有的東西**：policy 的對象角色不在 `anon`、`authenticated`、`service_role`、`PUBLIC`
+     之內（例如 `supabase_auth_admin`），或條件用到 `auth.uid()` 這類 `auth` schema 的函式。專屬資料庫沒有這些，
+     依 PostgreSQL 的規則建立 policy 會失敗，整筆匯入跟著失敗（這一點是推論，沒有實跑過）。先在來源端改掉或刪掉這些 policy：
+
+     ```sql
+     SELECT schemaname, tablename, policyname, roles, qual, with_check
+     FROM pg_policies WHERE schemaname = 'public'
+       AND (NOT roles <@ ARRAY['anon', 'authenticated', 'service_role', 'public']::name[]
+            OR qual LIKE '%auth.%' OR with_check LIKE '%auth.%');
+     ```
+   - **`force` 為 true**：匯入照樣成功，但之後要從專屬資料庫匯出時會被拒。先在來源端取消。
 5. **App 怎麼用連線**：
    - 列出所有帶資料庫連線的環境變數。不只 `DATABASE_URL`，也找 `*_DATABASE_URL`、`SUPABASE_DB_URL`、
      `DIRECT_URL` 這類名字。平台只接管 `DATABASE_URL` 與 `DIRECT_URL`，**其他名字平台不會擋也不會改**，
@@ -147,7 +159,8 @@ App 名稱：
    `chmod 600`。不要把連線字串寫在指令列上，它會留在 shell 歷史。記下耗時與檔案大小。
    不必加 `--no-owner`／`--no-privileges`，平台匯入時會這樣處理：
    - 表的擁有者一律換成 `tenant_owner`。
-   - 給 `anon`、`authenticated`、`service_role`、`PUBLIC` 的授權**會照原樣帶進來**（Supabase 上通常每張表都有）。
+   - 表、sequence、function 上給 `anon`、`authenticated`、`service_role`、`PUBLIC` 的授權**會帶進來**（Supabase 上通常每張表都有）。
+     預設權限（`ALTER DEFAULT PRIVILEGES`）不會帶；`public` schema 本身的授權由平台重設。
    - 給其他角色（例如 `postgres`、`supabase_admin`）的授權直接丟掉。
    - 給 `tenant_app` 的授權不會有，要自己補（§5 第 8 步）。
 2. **檢查封存檔**：`pg_restore -l trial.dump` 的 `TABLE` 數要等於盤點的表數；有分割表時 `TABLE DATA`
@@ -172,8 +185,10 @@ App 名稱：
      - 還原報 `schema "extensions" does not exist` 或找不到函式：Supabase 把 extension 放在 `extensions` schema，
        `-n public` 的封存檔不含它們。把 `rehearsal` 資料庫刪掉重建（`DROP DATABASE`、`CREATE DATABASE` 各用一個 `-c`），
        `DROP SCHEMA public` 時一起跑 `CREATE SCHEMA extensions; CREATE EXTENSION <名稱> SCHEMA extensions;`，再還原一次。
-       用到的 extension 要確認在 §0 白名單內，並寫進 §2.2 清單第 4 項。專屬資料庫上 extension 放哪個 schema、
-       由誰建立，這份文件沒有驗證過，交清單時一併問平台。
+       用到的 extension 要確認在 §0 白名單內，並寫進 §2.2 清單第 4 項。`postgres:17` 映像檔沒有 `vector` 與 `pg_bigm`：
+       用到 `vector` 改用 `pgvector/pgvector:pg17` 映像檔；用到 `pg_bigm` 的，本機演練做不了，要走 UAT。
+     - 本機是以超級使用者還原，而且有 `postgres` 角色，所以 §2 第 4 項「policy 引用專屬資料庫沒有的東西」在本機**不一定會失敗**。
+       那一項以該處的查詢為準。
      - 表數：`SELECT count(*) FROM pg_tables WHERE schemaname = 'public'` 要等於盤點的表數。
      - RLS：挑一張盤點時「RLS 開著、0 條 policy」的表，先 `GRANT SELECT ON public.<表> TO tenant_app;`，再
        `SET ROLE tenant_app; SELECT count(*) FROM public.<表>;`，應該是 0。照 §5 第 8 步的決定處理後再查一次，要等於原本列數。
@@ -226,7 +241,7 @@ App 名稱：
 7. **核對列數**：匯入報告有逐表列數（`aigo db status --operation <id>`；看不到逐表數字就請平台提供）。
    和 Supabase 上的逐表 `count(*)` 比對，必須完全相同（分割母表在 Supabase 會多算一行，等於各分割的總和）。
    不同就停下來，不要往下。
-8. **授權與 RLS**（App 啟動前一定要做完）。匯入後的表屬於 `tenant_owner`，`tenant_app` 沒有任何權限。兩種做法擇一：
+8. **授權與 RLS**（App 啟動前一定要做完）。匯入後的表屬於 `tenant_owner`，`tenant_app` 自己沒有任何授權（只有所有角色共有的 `PUBLIC` 授權）。兩種做法擇一：
    - App 自己在開機時用 `DIRECT_URL`（`tenant_owner`）授權。來源那次切換是這樣做的。
    - 在 Dashboard 的資料庫工作台用 SQL Migration 執行。這條路在來源的切換中沒有用過，先在 UAT 試。
 
