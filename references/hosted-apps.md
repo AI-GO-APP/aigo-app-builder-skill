@@ -916,6 +916,9 @@ Custom App、ERP 模組或其他平台功能要讀的資料仍放平台表。
   要收窄（例如唯讀、RLS）與 app 使用者的授權由租戶設計，平台不執法。用 `aigo db import` 匯入的表例外，要自己補授權
   （`supabase-to-dedicated-db.md` §5 第 8 步）。
   直接下的 SQL 不在平台稽核範圍內。
+- **只有平台內連得到**：專屬資料庫沒有對外位址，平台外的程式（公司機器上的服務、排程、本機腳本）不能用 PostgreSQL 連線直連，
+  也沒有外部帳號或 IP 白名單可以申請。這類程式要改成呼叫 App 的 API，或改寫成 Hosted App
+  （`supabase-to-dedicated-db.md` §2 第 6 項）。
 - **工具**：`aigo db import`／`export`／`status`／`query`／`stats`，以及 Dashboard 資料庫工作台（查詢、SQL Migration）。
 - **規格**：開通時是最小機型、20 GB、連線上限 `tenant_app` 60／`tenant_owner` 10。正式環境目前只有平台能調整規格
   （`supabase-to-dedicated-db.md` §2.1）。連線池大小要算上最多 2 個實例。
