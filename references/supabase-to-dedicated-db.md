@@ -72,7 +72,41 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 2. **Extension**：`SELECT extname, extnamespace::regnamespace FROM pg_extension`。專屬資料庫的 extension 由平台在開通時裝在
    `extensions` schema，匯入不會替你安裝。來源的 extension 裝在 `public`（`extnamespace` 是 `public`）時，`public` 的表會
    引用 `public.<型別或函式>`，依 PostgreSQL 的規則匯入會失敗（推論，沒有實跑過）：先在來源端搬到 `extensions` schema，或請平台確認做法。
-   §0 白名單的 12 個，新開通的庫都會裝好（正式環境與 UAT 相同；較早開通的庫可能少了 `pg_stat_statements`）。用到白名單以外的，寫進 §2.2 清單第 4 項問平台；
+   §0 白名單的 12 個，新開通的庫都會裝好（正式環境與 UAT 相同；較早開通的庫可能少了 `pg_stat_statements`）。
+   Supabase 專案預設就裝了好幾個 extension，裝了不代表 `public` 有用到。在 Supabase 上查 `public` 的表、欄位預設值、索引、
+   view、trigger、policy、函式與型別實際用到哪些（函式內文裡的呼叫查不到，要另外用 `prosrc LIKE` 找）：
+
+   ```sql
+   SELECT DISTINCT e.extname
+   FROM pg_depend d
+   JOIN pg_depend x ON x.classid = d.refclassid AND x.objid = d.refobjid AND x.deptype = 'e'
+   JOIN pg_extension e ON e.oid = x.refobjid
+   LEFT JOIN pg_attrdef ad ON d.classid = 'pg_attrdef'::regclass AND ad.oid = d.objid
+   LEFT JOIN pg_rewrite rw ON d.classid = 'pg_rewrite'::regclass AND rw.oid = d.objid
+   LEFT JOIN pg_trigger tg ON d.classid = 'pg_trigger'::regclass AND tg.oid = d.objid
+   LEFT JOIN pg_policy po ON d.classid = 'pg_policy'::regclass AND po.oid = d.objid
+   LEFT JOIN pg_constraint co ON d.classid = 'pg_constraint'::regclass AND co.oid = d.objid
+   LEFT JOIN pg_class r ON r.oid = coalesce(ad.adrelid, rw.ev_class, tg.tgrelid, po.polrelid, co.conrelid,
+                                            CASE WHEN d.classid = 'pg_class'::regclass THEN d.objid END)
+   LEFT JOIN pg_proc p ON d.classid = 'pg_proc'::regclass AND p.oid = d.objid
+   LEFT JOIN pg_type ty ON d.classid = 'pg_type'::regclass AND ty.oid = d.objid
+   WHERE coalesce(r.relnamespace, p.pronamespace, ty.typnamespace) = 'public'::regnamespace
+   ORDER BY 1;
+   ```
+
+   再在專屬資料庫上用 `aigo db query` 查這些有沒有裝：
+   `SELECT name, installed_version FROM pg_available_extensions WHERE name IN ('<名稱>', ...)`。
+   沒有出現在結果裡，或 `installed_version` 是空的，都是沒裝。
+   - 用到、但專屬資料庫沒裝的白名單 extension，寫進 §2.2 清單第 4 項與第 6 項，請平台在切換日之前補裝。
+     平台補裝只會裝進 `extensions`，不會讓庫變成「不是空的」：判斷是否為空時，extension 本身的物件不算。
+   - 沒補就匯入會失敗。用本文 `-n public` 匯出的封存檔不含 `CREATE EXTENSION`，所以會在還原時失敗：錯誤碼 `restore_failed`，
+     `pg_sqlstate` 是 42704（`type "extensions.<名稱>" does not exist`）或 42883（找不到函式）。封存檔含 `CREATE EXTENSION` 時
+     （例如 §0 多個 App 合併後不加 `-n` 重新匯出的），寫入前就會以 `extension_unavailable` 拒絕；extension 裝在 `public` 的是
+     `extension_schema_mismatch`。都會整筆回滾、庫仍是空的，但 App 已經停了，停機會拉長。
+   - 用 `SHOW` 或 `current_setting()` 查 `shared_preload_libraries` 會回 `query_sql_failed`、SQLSTATE 42501，查 `pg_settings` 會是 0 列，
+     都是權限造成的，正常。有沒有裝看上面的 `installed_version` 即可。
+
+   用到白名單以外的，寫進 §2.2 清單第 4 項問平台；
    `pg_cron` 這類 Supabase 內的排程不會跟著搬。
 3. **`public` 以外的東西**：匯出只帶 `public`。`auth`、`storage`、`vault` 這些 schema 每個 Supabase 專案都有，
    存在不代表有在用，要看裡面有沒有資料：`auth.users` 與 `storage.objects` 的列數、`pg_publication_tables`
@@ -229,7 +263,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 
 - **要不要切、哪天切，由租戶決定**：負責這個 App 的成員（通常是租戶系統管理員）拍板。agent 不自己決定，
   也不因為平台回覆「規格好了」就開始。
-- **平台只確認兩件事**：規格夠用（§2.1）、專屬資料庫已開通且是空的。平台不替租戶判斷 App 是否準備好。
+- **平台只確認兩件事**：規格夠用（§2.1）、專屬資料庫已開通且是空的；需要補裝 extension 的也一併處理（§2 第 2 項）。平台不替租戶判斷 App 是否準備好。
 - agent 在 §3 試跑完成後，填好下面的清單交給使用者，由使用者轉給平台團隊。清單不放連線字串、密碼或任何機密。
 
 ```text
@@ -244,7 +278,7 @@ App 名稱：
 3. 負載特徵：（大表全表掃描／向量搜尋／長批次；沒有就寫「無」）
 4. 用到的 extension：____（都在白名單內：是／否）
 5. 試跑：-Fc 封存檔 ____ GiB，匯出 __ 分鐘；還原演練在（UAT／本機 PostgreSQL 17），還原 __ 分鐘
-6. 需要平台做的事：（調整規格／加大空間／無）
+6. 需要平台做的事：（調整規格／加大空間／補裝 extension：____／無）
 7. 回退方式：（§7 哪一列；回退值已存在本機檔案：是／否）
 ```
 
@@ -296,7 +330,7 @@ App 名稱：
        `GRANT CREATE ON DATABASE rehearsal TO tenant_owner` 各用一個 `-c`），
        `DROP SCHEMA public` 時一起跑 `CREATE SCHEMA extensions AUTHORIZATION tenant_owner; CREATE EXTENSION <名稱> SCHEMA extensions;`，
        再還原一次。名稱有 `-` 的要加雙引號，寫在 `-c "..."` 裡是 `\"uuid-ossp\"`。
-       用到的 extension 要確認在 §0 白名單內，並寫進 §2.2 清單第 4 項。`postgres:17` 映像檔沒有 `vector` 與 `pg_bigm`：
+       用到的 extension 要確認在 §0 白名單內，並寫進 §2.2 清單第 4 項；照 §2 第 2 項查專屬資料庫有沒有裝，沒裝的寫進第 6 項。`postgres:17` 映像檔沒有 `vector` 與 `pg_bigm`：
        用到 `vector` 改用 `pgvector/pgvector:pg17` 映像檔；用到 `pg_bigm` 的，本機演練做不了，要走 UAT。
      - 本機有 `postgres` 角色，裝得到的 extension 也可能跟專屬資料庫不同，所以 §2 第 4 項「引用專屬資料庫沒有的東西」在本機**不一定會失敗**。
        那一項以該處的查詢為準。

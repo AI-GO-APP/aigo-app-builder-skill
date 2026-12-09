@@ -1,3 +1,13 @@
+## 1.84.4
+
+### 專屬資料庫搬遷：補裝 extension 的做法，與 hosted-apps.md 補上「只有平台內連得到」
+
+兩則租戶回報（用 1.84.2）。「平台外連不到專屬資料庫」在 1.84.3 已寫進 `supabase-to-dedicated-db.md`，這次只補 `hosted-apps.md` 的專屬資料庫段落；extension 少裝時怎麼辦是新的缺口。
+
+- `references/supabase-to-dedicated-db.md` §2 第 2 項：附上查 `public` 實際用到哪些 extension、專屬資料庫哪些還沒裝的查詢；沒裝的寫進切換前通知請平台在切換日之前補裝；補裝不影響「目標必須是空的」的判斷；寫明沒補就匯入時的錯誤（`-n public` 的封存檔是 `restore_failed`／42704 或 42883，含 `CREATE EXTENSION` 的是 `extension_unavailable` 或 `extension_schema_mismatch`）；查 `shared_preload_libraries` 回權限錯誤是正常的
+- §2.2：切換前通知第 6 項加上「補裝 extension」，「平台只確認兩件事」補上補裝；§3 本機演練的 extension 段落指回 §2 第 2 項
+- `references/hosted-apps.md` §7.2：加一條「只有平台內連得到」，指向搬遷文件 §2 第 6 項
+
 ## 1.84.3
 
 ### 專屬資料庫搬遷：重跑第二個搬遷案的模擬，補上九個缺口
