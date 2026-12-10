@@ -326,7 +326,8 @@ Hosted 端的預算＝該值 − 冷啟動 − 往返裕度，用完就停手、
     **不需要瀏覽器登入，CLI 版本也不卡**
   - **建新 app／session-only 操作** → 一定要登入 session：由**用戶自己**跑
     `aigo login --workspace <租戶名>`（CLI ≥ 0.5.0，見 §3.3 版本閘門），或走既有的
-    `aigo_auth.py login`＋REST（§3.2）。agent 不代跑瀏覽器登入、不代填帳密
+    `aigo_auth.py login`＋REST（§3.2）。agent 不代跑瀏覽器登入、不代填帳密。
+    CLI 建新 app 用 `aigo hosted create`，`aigo hosted deploy` 不會建（§3.3）
 
 ### 3.2 部署流程（API）
 
@@ -423,10 +424,13 @@ python3 scripts/aigo_cli_check.py      # 零相依；--json 給機器讀
   `AIGO_DEPLOY_TOKEN__<ALIAS 大寫>`，用 `aigo_auth.py run <alias> -- aigo hosted deploy …`
   執行——它會匯出成 `AIGO_DEPLOY_TOKEN`（優先序最高），CLI 的全域 profile 不會互相蓋；
   app 本身先 `aigo_auth.py app add <alias> --id <hosted app uuid>` 登錄（SKILL.md Phase 1）
-- **⚠️ `--slug` 語意**：命中既有 slug＝**redeploy**，否則**註冊新 app**；
-  未給則取目錄名 normalize。打錯 slug 不會報錯、會多一個 app——部署前先 `aigo hosted list` 核對。
-  slug 不得以 `aihub-`、`svc-`、`hs-` 開頭（v1.19.0 #2123 保留前綴，422 列出整組）；自動配名撞名時加 `-2`、`-3`…，
-  所以「沒報錯」不代表拿到你想的 slug，部署後看回應的 slug
+- **⚠️ `aigo hosted deploy` 只部署既有 App，不會建立新的（CLI 0.15.0 實測，2026-12-10）**：`--slug` 找不到 App 時
+  印「找不到 slug 為 … 的 Hosted App」就結束。新 App 先跑 `aigo hosted create --slug <slug> --name <顯示名稱>`
+  （要瀏覽器登入的 CLI Session，§3.1），它會建立 App、印出 App 的 id，並把該 App 的 Deploy Token 寫進目前的 Profile。
+  第一次部署在專案目錄跑 `aigo hosted deploy --app <那個 id>`（2026-12-10 實測可用），之後在同一個目錄直接 `aigo hosted deploy`。
+  一律明確帶 `--slug`：沒帶時取目錄名正規化，撞名會自動改成 `-2`、`-3`… 而不報錯，「沒報錯」不代表拿到你想的 slug，看 `create` 印出的 slug。
+  slug 不得以 `aihub-`、`svc-`、`hs-` 開頭。旗標以 `aigo hosted create --help` 為準。部署前先 `aigo hosted list` 核對 slug。
+  `create` 把 Deploy Token 寫進 Profile 後，這個 Profile 不能再跑 `aigo db` 指令（`supabase-to-dedicated-db.md` §1）：要用 `aigo db` 的另開一個 Profile 登入
 - **專案目錄＝cwd**（沒有 `--path`）；打包自動排除 `.git`／`node_modules`
 - **⚠️ base origin 預設就是 `https://ai-go.app`（apex）**，租戶身分由 Deploy Token 承載
   ——這是 hosted CLI 自己的契約，**不要拿核心規則 29（租戶空間網址）去「糾正」它**
@@ -920,6 +924,8 @@ Custom App、ERP 模組或其他平台功能要讀的資料仍放平台表。
   也沒有外部帳號或 IP 白名單可以申請。這類程式要改成呼叫 App 的 API，或改寫成 Hosted App
   （`supabase-to-dedicated-db.md` §2 第 6 項）。
 - **工具**：`aigo db import`／`export`／`status`／`query`／`stats`，以及 Dashboard 資料庫工作台（查詢、SQL Migration）。
+  工作台不在左側選單：從「系統與維運管理 → 資源用量分析 →『運算資源』分頁」的專屬資料庫卡片進入，或開 `/dashboard/ai-apps/database`；
+  要 `system.admin`。
 - **規格**：開通時是最小機型、20 GB、連線上限 `tenant_app` 60／`tenant_owner` 10。正式環境目前只有平台能調整規格
   （`supabase-to-dedicated-db.md` §2.1）。連線池大小要算上最多 2 個實例。
 - **UAT**：一租戶一顆，UAT 不得共用正式那顆。UAT 要有自己的專屬資料庫，就要另一個 `-uat` 租戶，而且那個租戶要是專屬節點租戶；

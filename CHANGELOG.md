@@ -1,3 +1,22 @@
+## 1.84.5
+
+### 專屬資料庫搬遷：補上第三次模擬找到的缺口；`aigo hosted deploy` 不會建立新 App
+
+- `supabase-to-dedicated-db.md`
+  - §2 第 8 項：查欄位的 `pg_attver`，有的話封存檔要先清理。
+  - §2 第 9 項：查帶參數名或 `OUT` 參數的函式與程序（`RETURNS TABLE` 不算）。有授權的程序，以及平台修正上線前的這類函式，匯出加 `--no-privileges`；有參數的程序或這類函式有註解的，再加 `--no-comments`。寫明後果。
+  - §3 第 1 項：上述例外，以及在本機 PostgreSQL 17 清掉 `pg_attver` 再重新匯出的指令（只改欄位選項那幾行，並補回 `public` 給所有角色的使用權）；§3 第 4 項停機估計加上清理時間。
+  - §0：用了 `--no-privileges` 時，Supabase 角色的授權不會帶進來。
+  - §4 開頭：App 停止後不能部署、重新部署或重啟（`hosted_app_stopped`），切換需要的程式要在停止前部署。
+  - §5 第 5、6 步：清理後的檔名 `final-clean.dump` 與對應的匯入指令；`aigo db import` 加 `--yes`（Claude Code 的 `!` 答不了確認問題），以及 `toc_unparseable` 怎麼處理。
+  - §5 第 8 步：開機授權的程式用 `current_user` 判斷，在 Supabase 上跳過；資料庫工作台的入口。
+  - §1、§6、§9 跟著補。
+- `hosted-apps.md`
+  - §3.3：`aigo hosted deploy` 只部署既有 App；新 App 先 `aigo hosted create`，第一次部署帶 `--app`。取代舊的「`--slug` 找不到就註冊新 App」。
+    一律明確帶 `--slug`（沒帶時撞名會自動加 `-2` 而不報錯）；`create` 寫進 Profile 的 Deploy Token 會讓該 Profile 不能跑 `aigo db`。
+  - §3.1：建新 App 指向 `aigo hosted create`。
+  - §7.2：資料庫工作台的入口與權限。
+
 ## 1.84.4
 
 ### 專屬資料庫搬遷：補裝 extension 的做法，與 hosted-apps.md 補上「只有平台內連得到」
