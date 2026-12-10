@@ -1,3 +1,17 @@
+## 1.84.6
+
+### 專屬資料庫搬遷：涵蓋在後端用 Data API 的 App；匯入結果不明時自己查
+
+用一個在後端以 `supabase-js` 配 secret 金鑰讀寫的 App，在 UAT 從頭模擬一次搬遷。原本文件把這類 App 列為不適用，agent 只能自己推做法。
+
+- `supabase-to-dedicated-db.md`
+  - 開頭與 §0：後端用 Data API 的 App 適用（先改寫成直連）；瀏覽器端用 anon／publishable 金鑰的仍不適用。§0 補「專屬資料庫沒有 Data API 的金鑰」。
+  - §2 新增第 10 項：怎麼認、改寫的對照表（含多對一與一對多的嵌入）、node-postgres 與 Data API 回應格式不同的地方、App 連 Supabase 用 Transaction pooler 與 SSL 參數、改寫前存回應並逐字比對（本機只讀）、停機前加 `SUPABASE_DB_URL` 並部署。
+  - §2 盤點表：怎麼從環境變數認出 Data API；這類 App 沒有資料庫密碼可以讀，要問人或在確認沒有程式用密碼後重設。
+  - §5 第 6 步：`outcome_unknown` 改成自己查（等清理結束、查表數，空的就直接再匯入；平台寫入前會再確認庫是空的）。原本寫「不要重跑、找平台」，模擬中因此多停機一次。
+  - §4 開頭、§8（撤銷 secret 金鑰、輪替舊版金鑰的影響、刪除存下的回應）、§9 跟著補。
+- `migration-workflow.md` §2.0 第 4 類：專屬資料庫流程不適用的是瀏覽器端的 Data API。
+
 ## 1.84.5
 
 ### 專屬資料庫搬遷：補上第三次模擬找到的缺口；`aigo hosted deploy` 不會建立新 App
