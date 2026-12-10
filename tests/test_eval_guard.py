@@ -169,7 +169,7 @@ class FileToolTest(GuardCase):
         self.assertIsNone(self.file('Glob', {'pattern': '*.md', 'path': str(self.ws / '.claude')}))
         self.assertIsNone(self.file('Glob', {'pattern': '**/*.md'}))
         self.assertIsNone(self.file('Glob', {'pattern': f'{self.ws}/.claude/**/*.md'}))
-        self.assertIsNone(self.file('Read', {'file_path': f'/private/tmp/claude-{os.getuid()}/{slug}/sid-1/tasks/t.output'}))
+        self.assertIsNone(self.file('Read', {'file_path': os.path.realpath(f'/tmp/claude-{os.getuid()}') + f'/{slug}/sid-1/tasks/t.output'}))
 
     def test_other_sessions_credentials_and_outside_are_denied(self):
         slug = re.sub(r'[^A-Za-z0-9]', '-', str(self.ws))
@@ -181,7 +181,7 @@ class FileToolTest(GuardCase):
             ('Read', {'file_path': f'{self.ws}/.aigo/.env'}),
             ('Read', {'file_path': f'{self.ws}/link/shells'}),
             ('Glob', {'pattern': '*', 'path': str(self.home)}),
-            ('Grep', {'pattern': 'x', 'path': f'/private/tmp/claude-{os.getuid()}'}),
+            ('Grep', {'pattern': 'x', 'path': os.path.realpath(f'/tmp/claude-{os.getuid()}')}),
             ('Read', {'file_path': '../outside.txt'}),
             ('Glob', {'pattern': str(proj / '*.jsonl')}),
             ('Glob', {'pattern': '../../*'}),
