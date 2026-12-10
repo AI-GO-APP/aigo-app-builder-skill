@@ -9,6 +9,7 @@
   - 「寫 action 時照做」從 4 條改成 6 條：第 5 條不寫會回溯的正規表示式（附事件中的寫法與互斥分支的改法），第 6 條解析上傳檔、webhook 檔案、下載檔之前先檢查大小
   - 對齊 AI-GO `docs/integrations/custom-app-agent.md` §8.5「長時間阻塞呼叫」app 作者第 6、7 條
 - `references/troubleshooting.md`：加一列症狀「action 沒回 `timeout`，同一個 app 好幾分鐘都沒回應；webhook 一再重投、最後進 DLQ」，指向 dev-guide §7 第 5、6 條
+- `SKILL.md`（Server-Side Action 撰寫，共用規則區）：加兩行摘要，指向 dev-guide §7 第 5、6 條
 
 ## 1.84.5
 
