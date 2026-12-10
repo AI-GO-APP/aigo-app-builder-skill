@@ -46,6 +46,35 @@ eval 試跑時 agent 看到 `.aigo/config.json` 的 `"email": ""` 就判定「�
 - `run_eval.py` 成本改取最後一回合的 `total_cost_usd`：`--resume` 後它是整段對話的累計值，原本逐回合加總，8 回合的對話把約 $1.08 算成 $6.66（實測）
 - `run_eval.py` 截斷工具結果時保留最後 150 字：第三輪 agent 報對了 967 張，但評審只看到結果開頭，判成無法核實
 
+## 1.84.5
+
+### 專屬資料庫搬遷：補上第三次模擬找到的缺口；`aigo hosted deploy` 不會建立新 App
+
+- `supabase-to-dedicated-db.md`
+  - §2 第 8 項：查欄位的 `pg_attver`，有的話封存檔要先清理。
+  - §2 第 9 項：查帶參數名或 `OUT` 參數的函式與程序（`RETURNS TABLE` 不算）。有授權的程序，以及平台修正上線前的這類函式，匯出加 `--no-privileges`；有參數的程序或這類函式有註解的，再加 `--no-comments`。寫明後果。
+  - §3 第 1 項：上述例外，以及在本機 PostgreSQL 17 清掉 `pg_attver` 再重新匯出的指令（只改欄位選項那幾行，並補回 `public` 給所有角色的使用權）；§3 第 4 項停機估計加上清理時間。
+  - §0：用了 `--no-privileges` 時，Supabase 角色的授權不會帶進來。
+  - §4 開頭：App 停止後不能部署、重新部署或重啟（`hosted_app_stopped`），切換需要的程式要在停止前部署。
+  - §5 第 5、6 步：清理後的檔名 `final-clean.dump` 與對應的匯入指令；`aigo db import` 加 `--yes`（Claude Code 的 `!` 答不了確認問題），以及 `toc_unparseable` 怎麼處理。
+  - §5 第 8 步：開機授權的程式用 `current_user` 判斷，在 Supabase 上跳過；資料庫工作台的入口。
+  - §1、§6、§9 跟著補。
+- `hosted-apps.md`
+  - §3.3：`aigo hosted deploy` 只部署既有 App；新 App 先 `aigo hosted create`，第一次部署帶 `--app`。取代舊的「`--slug` 找不到就註冊新 App」。
+    一律明確帶 `--slug`（沒帶時撞名會自動加 `-2` 而不報錯）；`create` 寫進 Profile 的 Deploy Token 會讓該 Profile 不能跑 `aigo db`。
+  - §3.1：建新 App 指向 `aigo hosted create`。
+  - §7.2：資料庫工作台的入口與權限。
+
+## 1.84.4
+
+### 專屬資料庫搬遷：補裝 extension 的做法，與 hosted-apps.md 補上「只有平台內連得到」
+
+兩則租戶回報（用 1.84.2）。「平台外連不到專屬資料庫」在 1.84.3 已寫進 `supabase-to-dedicated-db.md`，這次只補 `hosted-apps.md` 的專屬資料庫段落；extension 少裝時怎麼辦是新的缺口。
+
+- `references/supabase-to-dedicated-db.md` §2 第 2 項：附上查 `public` 實際用到哪些 extension、專屬資料庫哪些還沒裝的查詢；沒裝的寫進切換前通知請平台在切換日之前補裝；補裝不影響「目標必須是空的」的判斷；寫明沒補就匯入時的錯誤（`-n public` 的封存檔是 `restore_failed`／42704 或 42883，含 `CREATE EXTENSION` 的是 `extension_unavailable` 或 `extension_schema_mismatch`）；查 `shared_preload_libraries` 回權限錯誤是正常的
+- §2.2：切換前通知第 6 項加上「補裝 extension」，「平台只確認兩件事」補上補裝；§3 本機演練的 extension 段落指回 §2 第 2 項
+- `references/hosted-apps.md` §7.2：加一條「只有平台內連得到」，指向搬遷文件 §2 第 6 項
+
 ## 1.84.3
 
 ### 專屬資料庫搬遷：重跑第二個搬遷案的模擬，補上九個缺口
