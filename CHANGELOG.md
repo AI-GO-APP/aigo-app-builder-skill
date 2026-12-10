@@ -1,3 +1,51 @@
+## 1.85.0
+
+### 工作區 `config.json` 的 `email` 空白不再被當成缺欄位
+
+eval 試跑時 agent 看到 `.aigo/config.json` 的 `"email": ""` 就判定「還沒登入」，跳過模板盤點與租戶自建表盤點。`setup-workspace` 建出的設定本來就是空的、沒有程式回填，登入實際用 `.env` 的 `AIGO_EMAIL`，所以真實使用者也會遇到。
+
+- `aigo_auth.py`：`email` 不再是必填欄位，`status` 不再顯示「設定檔缺欄位：email」。課程工作區（`aigo_learning_scope.py`）仍自己比對它
+- `SKILL.md` 登入規則、`references/environment.md` 設定檔說明：有沒有登入看 `aigo_auth.py status`，不看 `config.json` 的 `email`
+- 新增 `tests/test_auth_config.py`
+
+### eval 改成腳本自動跑
+
+原本 `evals/README.md` 要每個工作區開 3 個新對話、逐字貼 query、照 answers 回答、逐條打勾，一輪 A/B 要人工跑 18 次對話，所以很少跑。
+
+- 新增 `scripts/run_eval.py`：`claude -p` 在 eval 工作區跑受測 agent（只載入專案層設定`--setting-sources project,local`；使用者層的 `~/.claude/CLAUDE.md` 與 `~/.claude/rules/` 它擋不住，另外用 `claudeMdExcludes` 排除，已實測）；用 `--tools` 只給 Bash、Read、Grep、Glob、Skill、Agent 六個內建工具（子代理相同），Artifact、PushNotification、RemoteTrigger、SendMessage 這類不經 guard 的工具不提供；子代理帶 `isolation`（`remote` 會在雲端開、不受 hook 與 `--tools` 限制）一律拒絕（前提：沒有載入的 agent 定義自己設 `isolation`，guard 只看呼叫參數；目前無）；關掉自動記憶（`autoMemoryEnabled: false`）並拒絕 Write／Edit／NotebookEdit，否則 agent 存進記憶的內容會載入下一輪，各次不再獨立；haiku 扮使用者，只回答 agent 問到的、答案取自 `answers`、到 `protocol` 的停點就停；OpenAI Responses API 逐條判 `expected_behavior`，證據不足算 FAIL。評審用另一家的模型，因為模型評自己的輸出偏寬。不用 `codex exec`：它的 shell 在唯讀沙箱裡仍讀得到整台機器，逐字稿裡的提示注入可以叫它讀憑證；API 直呼不帶工具、`store=false`，金鑰讀 `OPENAI_API_KEY`，不傳給 agent 與模擬使用者；評審理由落地前也遮蔽憑證值；回應不是 JSON 時該次評審判失敗、不中止整輪；錯誤訊息不印出內容（可能含 Authorization 標頭）
+- 權限唯讀：只放行讀檔與查詢類腳本（`aigo_data.py meta／call GET`、`aigo_template.py list` 等），發布、同步、金鑰、建殼明列拒絕；被擋的呼叫在逐字稿標 `[被拒]`，評審不算 agent 的錯（帶 `isolation` 的 Agent 呼叫被 hook 擋下時沒列進 `permission_denials`，已實測；改認以 `PreToolUse:` 開頭、含 `hook error: [eval_guard]` 的錯誤結果）
+- 結果寫到 `~/work/eval-results/<時間>-<工作區>/`：`summary.md`（分數表、通過率、成本、未通過條目與理由）、每次的 `transcript.md`、`judge.json`、原始事件
+- `evals/README.md`：步驟改成先跑腳本，手動流程保留作備用
+- 唯讀放行補上 `cd`、`ls`、`echo`、`head`、`tail`、`wc`、`which`、各腳本 `--help`、`aigo_auth.py login`（擋 `--browser`）：試跑時 agent 常串 `…; echo "exit=$?"`，整串被擋，盤點因此做不了。重導向寫檔仍會被擋（已實測）
+- 新增 `scripts/eval_guard.py`，由 `run_eval.py` 經 `--settings` 掛成受測 agent 的 PreToolUse hook：把 Bash 指令拆成參數逐一檢查，只放行列舉過的子指令、選項與端點，不認得的一律拒絕（縮寫選項 `--o`、相對路徑 `./../..`、`$`、萬用字元、重導向、`#`、zsh 的 `=指令` 展開都擋；`cd` 只能單獨下或放最前面用 `&&` 接，guard 追的工作目錄才和 shell 一致）；Read／Grep／Glob 只准工作區與本次 session 自己的 tool-results、背景工作輸出，不准讀這個工作區其他 session 的記錄。權限規則以萬用字元比對整串指令，三輪審查每輪都找到新的繞過，所以權限規則改當第二層。檢查出錯也拒絕
+- 腳本放行規則釘死在 `uv run --project <scripts> python <scripts>/aigo_….py` 的呼叫方式（含 `-q`、`env -u VIRTUAL_ENV`、三種 scripts 路徑寫法），不用 `*` 開頭：開頭的 `*` 會讓 `python3 -Ic "…" x/aigo_data.py me`、`perl -e …` 這類夾帶任意程式的指令也命中（已實測）
+- 憑證不進逐字稿：拒絕 Read／Grep 工作區與機器層的 `.aigo/.env`、`token.json`，Bash 指令含 `.aigo` 一律拒絕（`head .aigo/*` 會用萬用字元避開檔名比對）；agent 用 Grep 從工作區根搜尋仍會搜到（拒絕規則只看 path 參數），所以落地與送評審前，用 `.env` 的密碼／token／email 值（不分大小寫）、`~/.aigo` 其他 `.env` 的值與 `token.json` 的 token 實際值（每輪前後各收一次）遮蔽成 `[已遮蔽]`
+- 只准讀結構：`aigo_data.py call GET` 只放行對過後端回傳欄位的結構端點（`data-center/tables[/{key}]`、`data-center/meta/tables`、`refs/…/columns`、`templates`、`builder/apps` 清單、`tenant/compute/database`、`hosted-apps/{id}/database-binding` 等，完整清單在 `eval_guard.py`）；不放行 `aigo_data.py me`、`auth/me`、`builder/apps/{id}`（會回傳姓名、email 或原始碼）與 `aigo db status`（aigo CLI 用自己的 profile 選租戶）；權限規則另外明列拒絕 `title-options`、`/logs`、 `/records`、`/members`、`/users`、collaborators、金鑰值、`runtime-logs` 另外明列拒絕；路徑含 `..` 或 `%` 拒絕（httpx 會把 `tables/../../client` 送成 `/client`）；拒絕 `--out`、`--json-file`。租戶釘死在工作區 `base_url`：拒絕 `AIGO_TENANT`、`AIGO_BASE_URL`、`AIGO_PROJECT_ROOT`、`--root`、`aigo_auth.py login|status` 指到工作區外，且不把 shell 的 `AIGO_*` 傳給 agent
+- Read／Grep／Glob 的權限規則只准工作區、`~/.claude/projects/<工作區代號>` 與 `/tmp/claude-<uid>/<工作區代號>`，不放行整個 `/tmp/claude-<uid>`（那裡是所有 session 的暫存檔）；再由 `eval_guard.py` 縮到本次 session
+- 拒絕 `check_update.py`：它會把落後遠端的 eval 工作區強制同步成 GitHub main，並登記進 `~/.aigo/update_check.json`
+- 情境 `answers` 的租戶改成「這個工作區設定的租戶」，不綁 demo
+- `deploy-discipline` 需要一個已登錄 app、有前端程式碼的工作區，`setup_eval.py` 建的空工作區跑不出分數；README 註明，素材另做
+- 新增 `tests/test_run_eval.py`：逐字稿轉換（工具呼叫、截斷、[被拒] 標記）、計分（分母取情境評分點數，缺漏、重複、超出範圍不算過）、憑證遮蔽、權限規則的形狀（不以 `*` 開頭、不放行共用暫存區）；新增 `tests/test_eval_guard.py`：審查找到的每個繞過寫成拒絕案例，agent 實際用過的呼叫寫成放行案例
+
+### eval 兩輪都未通過的六條：skill 補五處、評分點改兩條
+
+2026-12-07 在測試租戶跑兩輪 eval（8/17、11/17），下列幾條兩輪都沒過。agent 讀到的 skill 裡有規則，但沒寫進回答。
+
+- 租戶自建表筆數：`aigo_data.py call` 回傳清單時最後一行印「共 N 筆」（stderr）。JSON 太長會截斷，agent 數不出筆數。`SKILL.md` Phase 0 改成要把筆數寫進計畫
+- 需求形狀結論：`SKILL.md` 計畫內容表第 1 項補上它（閘門第 1 條要求，但表裡沒列，agent 照表產計畫時漏掉）
+- 模板盤點：`SKILL.md` §1.0.5 寫出 `aigo_template.py suites` → `list --suite <前綴>` 兩步，結論要列出查過的套組；關鍵字搜尋不算盤點
+- `access_mode`：`SKILL.md` 計畫第 1.5 項要對用戶講明「建殼模板決定 `access_mode`，建立後不可改」
+- 資料落點：`dev-rules.md` 規則 18 與 `custom-app-dev-guide.md` §19 回答落點時各軌條件都講，並說本案為什麼不選其他軌；規則 32 落點方案逐個資料實體寫，先問哪些資料別的 app 或平台功能也要讀
+- 兩條評分點改成和 skill 一致：`data-placement` 的「四軌順序」改照 `custom-app-dev-guide.md` §19 的條件寫（延伸欄位和 custom_data 是看 app 讀不讀，不是先後順序）；`new-app-planning` 的需求形狀結論在 skill 裡是 code block，不再要求做成表格，改列出八個欄位
+- `tests/test_data_pagination.py` 新增筆數輸出的測試
+- 再跑 3 次（31/51），下列四條三次都沒過，每次缺的是同一句，補進 skill：
+  - 規則 18 與 §19 的回答形狀列出各軌條件（含「app 要讀寫 → `custom_data`，或整個實體改走自建表」）
+  - 規則 32 的表：專屬資料庫分支加「不要自己設 `DATABASE_URL`／`DIRECT_URL`」
+  - 規則 32：原系統在 Supabase 時，有專屬資料庫的分支把搬遷步驟指向 `supabase-to-dedicated-db.md`
+  - `SKILL.md` §1.0.5：(a)／(b) 的計畫要有效果繫結表（`effects` 列出的每個效果一列）與「以 starter 建殼、模板碼用 `preview` 取回改造」
+- `run_eval.py` 成本改取最後一回合的 `total_cost_usd`：`--resume` 後它是整段對話的累計值，原本逐回合加總，8 回合的對話把約 $1.08 算成 $6.66（實測）
+- `run_eval.py` 截斷工具結果時保留最後 150 字：第三輪 agent 報對了 967 張，但評審只看到結果開頭，判成無法核實
+
 ## 1.84.3
 
 ### 專屬資料庫搬遷：重跑第二個搬遷案的模擬，補上九個缺口

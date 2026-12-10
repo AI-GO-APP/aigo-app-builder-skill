@@ -19,7 +19,27 @@ python scripts/setup_eval.py --before main --after HEAD
 憑證不由腳本處理：把可用的 `.aigo/.env` 放進兩個工作區（內容要相同），或各自跑
 `aigo_auth.py setup` 自己填。
 
-然後：
+然後自動跑（步驟 2–4 的對話、回答、打勾都由腳本做）：
+
+```bash
+python scripts/run_eval.py --workspace ~/work/eval-before --runs 3
+python scripts/run_eval.py --workspace ~/work/eval-after --runs 3
+```
+
+- 受測 agent 用 `claude -p`，只載入專案層設定（使用者層的 `~/.claude/CLAUDE.md`、`~/.claude/rules/` 另外排除），只給 Bash、Read、Grep、Glob、Skill、Agent 六個工具（子代理不准帶 `isolation`）；扮使用者的是 haiku，只回答 agent 問到的；
+  評審是 OpenAI Responses API（另一家的模型，不給工具），逐條判 PASS／FAIL，證據不足算 FAIL。
+  跑之前由你本人在 shell 設定 `OPENAI_API_KEY`；腳本不傳給 agent 與模擬使用者。模型用 `--judge-model` 換
+- 權限唯讀：`scripts/eval_guard.py` 掛成 hook，把每個 Bash 指令拆成參數檢查，只放行列舉過的讀檔與查詢形狀；
+  發布、同步、金鑰、建殼一律被擋，逐字稿標 `[被拒]`。`aigo db status` 也擋（它不跟工作區租戶），改查 `tenant/compute/database`。
+  所以 `deploy-discipline` 只評到發布前為止。它還需要一個已登錄 app、有前端程式碼的工作區，
+  `setup_eval.py` 建的空工作區跑它，agent 只會回報找不到程式碼，4 條全 FAIL
+- 逐字稿會存檔並送給評審：`call GET` 只放行對過回傳欄位的結構端點，業務記錄、成員、姓名 email、金鑰值、log 都不在清單；
+  讀檔只限工作區與本次 session 的 tool-results，`.aigo/.env` 與 `token.json` 的密碼、token、email 實際值會遮蔽成 `[已遮蔽]`（不分大小寫）。租戶以工作區 `config.json` 的 `base_url` 為準（`--tenant-url` 指定）
+- 結果在 `~/work/eval-results/<時間>-<工作區>/`：`summary.md`（分數表與未通過的條目）、
+  每次的 `transcript.md`、`judge.json` 與原始事件
+- 評審的判定要先和人工比對過幾次再信；不一致就改 `expected_behavior` 的寫法
+
+手動跑（腳本不適用時）：
 
 1. 每個工作區各開 **3 個新對話**（agent 有隨機性，一次看不出來），工作目錄選該工作區
 2. 貼 `scenarios/<情境>.json` 的 `query`，**逐字一樣**
