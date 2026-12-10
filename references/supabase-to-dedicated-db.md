@@ -44,7 +44,7 @@
 | 匯入不能取消 | 送出後只能等它成功或失敗。失敗會整筆回滾，庫仍是空的，可以重跑。結果是 `outcome_unknown` 時先自己查庫是不是空的（§5 第 6 步）。 |
 | 唯讀查詢有時間預算 | `aigo db query` 一次呼叫總共 60 秒。大表 `count(*)` 會逾時，核對列數要用匯入報告（§5 第 7 步）。 |
 | 只有平台內連得到 | 專屬資料庫沒有對外位址，平台外的程式不能用 PostgreSQL 連線直連。現在從平台外直連 Supabase 的程式，切換前要改寫（做法見 §2 第 6 項）。 |
-| 沒有 Data API 的金鑰 | 專屬資料庫可以開 REST 入口，但沒有 Supabase 那種 secret／service role 或 anon 金鑰：呼叫者一律以 `authenticated` 角色執行、受 RLS 限制。正式環境只開放租戶自備簽章金鑰的模式，App 要自己簽 token，每張表還要補給 `authenticated` 的授權與 policy；這條路沒有實測過，本文不採用。App 綁定後拿到的是連線字串（`DATABASE_URL`），所以用 `supabase-js`／REST 讀寫的 App 要先改成直連（§2 第 10 項）。 |
+| 沒有 Data API 的金鑰 | 專屬資料庫可以開 REST 入口，但沒有 Supabase 那種 secret／service role 或 anon 金鑰：呼叫者一律以 `authenticated` 角色執行、受授權與 RLS 限制。正式環境只開放租戶自備簽章金鑰的模式，App 要自己簽 token，每張表還要補給 `authenticated` 的授權（開著 RLS 的再加 policy）；這條路沒有實測過，本文不採用。App 綁定後拿到的是連線字串（`DATABASE_URL`），所以用 `supabase-js`／REST 讀寫的 App 要先改成直連（§2 第 10 項）。 |
 | 連線字串是機密 | Supabase 連線字串只放在本機檔案（權限 600），不貼進對話、票、commit。專屬資料庫的連線字串由平台注入，租戶拿不到也不需要。 |
 
 ## 1. 角色與權限
