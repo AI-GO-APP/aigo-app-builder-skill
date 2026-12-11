@@ -436,8 +436,9 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
       要知道補上了沒，問平台：「Hosted App 是否已支援不是租戶成員的使用者登入」。
 
     兩種情況在資料庫裡要改的一樣：不再用 `auth.uid()`，改用下面的 `public.app_uid()`。
-    它和 `auth.uid()` 一樣讀 `request.jwt.claims`，所以可以先在 Supabase 上改。照下面改，Supabase 端的查詢結果不變
-    （2026-12-11 本機實測 SELECT：條件有 `OR` 的、沒有用 `auth.uid()` 的、對象是 `anon` 的 policy。INSERT／UPDATE 的 `WITH CHECK` 沒有實測）。
+    它和 `auth.uid()` 一樣讀 `request.jwt.claims`，所以可以先在 Supabase 上改。照下面改，Supabase 端讀到的資料不變
+    （2026-12-11 本機實測 SELECT：條件有 `OR` 的、沒有用 `auth.uid()` 的、對象是 `anon` 的 policy）。
+    新增、修改、刪除沒有實測：改完在 Supabase 上用 App 以登入與沒登入各做一次寫入，結果和改之前一樣才往下。
     在 Supabase 上改完、部署好 App 的補建程式（見下），才做 §3 的試匯出：
 
     ```sql
@@ -460,8 +461,8 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     - 指到 `auth.users` 的外鍵：拿掉。
     - `auth.users` 上建 profile 的 trigger：App 改成在使用者第一次請求時補建（`INSERT ... ON CONFLICT DO NOTHING`）。
       補建用不受 RLS 限制的連線執行：切換前是 App 現在連 Supabase、以表的擁有者或 secret 金鑰存取的那條，切換後是 `DIRECT_URL`（`tenant_owner`）。
-      App 沒有這種連線的，切換前 `auth.users` 的 trigger 仍會建 profile，補建程式跟切換的版本一起上線即可。
-      補建只寫入驗證過的使用者 id，不帶請求裡的其他值。補建用的連線算進 §2.1 `tenant_owner` 的連線總數。
+      App 沒有這種連線的，本文沒有給做法，先停下來問平台。
+      補建只寫入下面帶入交易的那個使用者 id，不帶請求裡的其他值。補建用的連線算進 §2.1 `tenant_owner` 的連線總數。
       不要為補建新增讓使用者寫自己 profile 的 INSERT policy：加在 Supabase 上，新註冊的人就能經 Data API 自己寫入 profile，例如自己填角色。
       補建程式上線後，才拆 trigger 與它的函式。
     - 查 `auth` 表的 view、函式內文用 `auth.*` 的（第 4 項的查詢）：一起改掉。
