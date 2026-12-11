@@ -350,15 +350,16 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 
       切換時，§5 第 10 步把 `SUPABASE_DB_URL`、`SUPABASE_URL` 和金鑰變數一起刪掉。
 
-11. **名稱帶空白、標點或以數字開頭的物件**：平台匯入前會先讀封存檔的目錄，目錄裡的名稱不加引號。
-    名稱有下面任一種，整筆匯入就回 `toc_unparseable`：
+11. **名稱帶空白、標點或以數字開頭的物件，以及 policy 這類物件的註解**：平台匯入前會先讀封存檔的目錄，目錄裡的名稱不加引號。
+    有下面任一種，整筆匯入就回 `toc_unparseable`：
     - 空白或標點，`_` 除外；`$` 只能不在開頭。全形標點和符號（例如 `（`、`★`）也算。
     - 以數字開頭。
     - 函式名稱有英文字母、數字、`_`、`$` 以外的字，包括中文和 `é`。
+    - policy、trigger、約束、rule 有註解（`COMMENT ON`），不管名稱是什麼。表、欄位、函式的註解沒有問題。
 
     Supabase Dashboard 的 policy 範本就會產生這種名稱，例如 `Enable read access for all users`。
     英文大小寫混用沒有問題；函式以外的物件用中文名稱也沒有問題。平台已知這個問題（2026-12-11）；
-    要知道正式環境改好了沒，問平台：「專屬資料庫匯入是否已接受名稱帶空白或標點的物件」。沒改好之前照下面做。
+    要知道正式環境改好了沒，問平台：「專屬資料庫匯入是否已接受名稱帶空白或標點的物件，以及 policy、約束的註解」。沒改好之前照下面做。
 
     先把下面的查詢存成 `$HOME/db-cutover/odd-names.sql`（§3 第 1 項還要用），對 Supabase 跑一次：
 
@@ -368,14 +369,16 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
         FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace
       UNION ALL SELECT 'policy', polrelid::regclass::text, polname::text FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relnamespace = 'public'::regnamespace
       UNION ALL SELECT 'trigger', tgrelid::regclass::text, tgname::text FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal
-      UNION ALL SELECT 'constraint', conrelid::regclass::text, conname::text FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conrelid <> 0
+      UNION ALL SELECT 'constraint', CASE WHEN conrelid <> 0 THEN conrelid::regclass::text ELSE contypid::regtype::text END, conname::text FROM pg_constraint
+        WHERE connamespace = 'public'::regnamespace AND (conrelid <> 0 OR contypid <> 0)
       UNION ALL SELECT 'rule', ev_class::regclass::text, rulename::text FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE c.relnamespace = 'public'::regnamespace AND rulename <> '_RETURN'
       UNION ALL SELECT 'statistics', stxname::text, stxname::text FROM pg_statistic_ext WHERE stxnamespace = 'public'::regnamespace
       UNION ALL SELECT 'function', p.oid::regprocedure::text, proname::text FROM pg_proc p WHERE pronamespace = 'public'::regnamespace
       UNION ALL SELECT 'type', t.oid::regtype::text, typname::text FROM pg_type t WHERE typnamespace = 'public'::regnamespace AND typtype IN ('e', 'd', 'r', 'm')
       UNION ALL SELECT 'serial column', a.attrelid::regclass::text, a.attname::text FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
         WHERE c.relnamespace = 'public'::regnamespace AND EXISTS (SELECT 1 FROM pg_depend s
-          WHERE s.refobjid = a.attrelid AND s.refobjsubid = a.attnum AND s.classid = 'pg_class'::regclass AND s.deptype = 'a')
+          WHERE s.refobjid = a.attrelid AND s.refobjsubid = a.attnum AND s.classid = 'pg_class'::regclass AND s.deptype = 'a'
+            AND EXISTS (SELECT 1 FROM pg_class q WHERE q.oid = s.objid AND q.relkind = 'S'))
     ), flagged AS (
       SELECT kind, obj, name,
              name ~ '^[0-9$]' OR name ~ '[\x20-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]' AS bad,
@@ -384,6 +387,13 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     )
     SELECT CASE WHEN bad OR kind = 'function' THEN kind ELSE kind || '?' END, obj, name
     FROM flagged WHERE bad OR non_ascii
+    UNION ALL
+    SELECT 'comment', pg_describe_object(d.classoid, d.objoid, d.objsubid), ''
+    FROM pg_description d
+    WHERE (d.classoid = 'pg_constraint'::regclass AND EXISTS (SELECT 1 FROM pg_constraint k WHERE k.oid = d.objoid AND k.connamespace = 'public'::regnamespace))
+       OR (d.classoid = 'pg_policy'::regclass AND EXISTS (SELECT 1 FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE p.oid = d.objoid AND c.relnamespace = 'public'::regnamespace))
+       OR (d.classoid = 'pg_trigger'::regclass AND EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE t.oid = d.objoid AND c.relnamespace = 'public'::regnamespace))
+       OR (d.classoid = 'pg_rewrite'::regclass AND EXISTS (SELECT 1 FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE r.oid = d.objoid AND c.relnamespace = 'public'::regnamespace))
     ORDER BY 1, 2, 3;
     ```
 
@@ -391,9 +401,11 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     - 種類結尾是 `?` 的（例如 `policy?`）：名稱有中文這類非英文的字，查詢分不出是字還是全形符號，要自己看。
       都是字（例如 `讀取自己的`）就不用處理；有全形標點或符號的，照下面兩點依種類處理，但 §3 的改名 SQL 不會改它，要自己改名。
     - 種類是 `policy`、`trigger`、`constraint`、`index`、`statistics`、`rule`：§3 第 1 項清理時在本機副本改名，不動 Supabase。
-      新名稱是把空白和標點換成 `_`，開頭是數字或 `$` 的前面加 `x_`。先在 App 程式裡搜尋每個舊名稱（例如用約束名稱判斷是哪種錯誤），
+      新名稱是把半形空白和標點換成 `_`，開頭是數字或 `$` 的前面加 `x_`。先在 App 程式裡搜尋每個舊名稱（例如用約束名稱判斷是哪種錯誤），
       有用到的，程式要同時認得新舊名稱，在切換前部署。
       寫在 `CREATE TABLE` 裡的 CHECK 約束也會列出來，它其實不影響匯入，跟著改名也沒關係。
+    - 種類是 `comment`：§3 第 1 項清理時在本機副本刪掉這幾條註解，改名的 SQL 會一起做，不動 Supabase。
+      App 讀這些註解的話要另外處理（少見）。
     - 種類是 `relation`（表、view、sequence）、`function`、`type` 或 `serial column`（`?` 結尾且有符號的也算）：
       App 用名稱找這些物件，改名就要連程式一起改，本文沒有實測這條路。停下來問平台上面那句話，平台改好之前不要切換。
 
@@ -461,29 +473,51 @@ App 名稱：
    **例外**：§2 第 9 項要求加 `--no-privileges` 或 `--no-comments` 的，試跑與正式匯出都加在 `pg_dump` 後面（例如 `pg_dump -Fc -n public --no-privileges ...`）。
 
    **§2 第 8 項查到 `pg_attver`，或第 11 項要改名的，要先清理**：在本機 PostgreSQL 17 還原一次、拿掉 `pg_attver`、改名，再重新匯出。不碰 Supabase。
-   要改名的，先把下面的查詢存成 `$HOME/db-cutover/rename-gen.sql`，它會產生改名的 SQL：
+   要改名的，先把下面的查詢存成 `$HOME/db-cutover/rename-gen.sql`，它會產生刪註解與改名的 SQL：
 
    ```sql
    WITH n AS (
-     SELECT 'policy' AS kind, format('ALTER POLICY %I ON %s RENAME TO ', polname, polrelid::regclass) AS stmt, polname::text AS name
+     SELECT format('ALTER POLICY %I ON %s RENAME TO ', polname, polrelid::regclass) AS stmt, polname::text AS name
        FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relnamespace = 'public'::regnamespace
-     UNION ALL SELECT 'trigger', format('ALTER TRIGGER %I ON %s RENAME TO ', tgname, tgrelid::regclass), tgname::text
-       FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal AND t.tgparentid = 0
-     UNION ALL SELECT 'constraint', format('ALTER TABLE %s RENAME CONSTRAINT %I TO ', conrelid::regclass, conname), conname::text
+     UNION ALL SELECT format('ALTER TRIGGER %I ON %s RENAME TO ', tgname, tgrelid::regclass), tgname::text
+       FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+       WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal AND t.tgparentid = 0
+     UNION ALL SELECT format('ALTER TABLE %s RENAME CONSTRAINT %I TO ', conrelid::regclass, conname), conname::text
        FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conrelid <> 0
-     UNION ALL SELECT 'index', format('ALTER INDEX %s RENAME TO ', c.oid::regclass), c.relname::text
+     UNION ALL SELECT format('ALTER DOMAIN %s RENAME CONSTRAINT %I TO ', contypid::regtype, conname), conname::text
+       FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND contypid <> 0
+     UNION ALL SELECT format('ALTER INDEX %s RENAME TO ', c.oid::regclass), c.relname::text
        FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('i', 'I')
          AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = c.oid AND k.contype IN ('p', 'u', 'x'))
-     UNION ALL SELECT 'statistics', format('ALTER STATISTICS public.%I RENAME TO ', stxname), stxname::text
+     UNION ALL SELECT format('ALTER STATISTICS public.%I RENAME TO ', stxname), stxname::text
        FROM pg_statistic_ext WHERE stxnamespace = 'public'::regnamespace
-     UNION ALL SELECT 'rule', format('ALTER RULE %I ON %s RENAME TO ', rulename, ev_class::regclass), rulename::text
+     UNION ALL SELECT format('ALTER RULE %I ON %s RENAME TO ', rulename, ev_class::regclass), rulename::text
        FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE c.relnamespace = 'public'::regnamespace AND rulename <> '_RETURN'
+   ), comments AS (
+     SELECT CASE d.classoid
+              WHEN 'pg_constraint'::regclass THEN (SELECT CASE WHEN k.conrelid <> 0
+                    THEN format('COMMENT ON CONSTRAINT %I ON %s IS NULL;', k.conname, k.conrelid::regclass)
+                    ELSE format('COMMENT ON CONSTRAINT %I ON DOMAIN %s IS NULL;', k.conname, k.contypid::regtype) END
+                  FROM pg_constraint k WHERE k.oid = d.objoid AND k.connamespace = 'public'::regnamespace)
+              WHEN 'pg_policy'::regclass THEN (SELECT format('COMMENT ON POLICY %I ON %s IS NULL;', p.polname, p.polrelid::regclass)
+                  FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE p.oid = d.objoid AND c.relnamespace = 'public'::regnamespace)
+              WHEN 'pg_trigger'::regclass THEN (SELECT format('COMMENT ON TRIGGER %I ON %s IS NULL;', t.tgname, t.tgrelid::regclass)
+                  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE t.oid = d.objoid AND c.relnamespace = 'public'::regnamespace)
+              WHEN 'pg_rewrite'::regclass THEN (SELECT format('COMMENT ON RULE %I ON %s IS NULL;', r.rulename, r.ev_class::regclass)
+                  FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE r.oid = d.objoid AND c.relnamespace = 'public'::regnamespace)
+            END AS stmt
+     FROM pg_description d
+     WHERE d.classoid IN ('pg_constraint'::regclass, 'pg_policy'::regclass, 'pg_trigger'::regclass, 'pg_rewrite'::regclass)
    )
-   SELECT stmt || quote_ident(regexp_replace(CASE WHEN name ~ '^[0-9$]' THEN 'x_' || name ELSE name END,
-                                             '[\x20-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]', '_', 'g')) || ';'
-   FROM n
-   WHERE name ~ '^[0-9$]' OR name ~ '[\x20-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]'
-   ORDER BY 1;
+   SELECT stmt FROM (
+     SELECT 1 AS step, stmt FROM comments WHERE stmt IS NOT NULL
+     UNION ALL
+     SELECT 2, stmt || quote_ident(regexp_replace(CASE WHEN name ~ '^[0-9$]' THEN 'x_' || name ELSE name END,
+                                                  '[\x20-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]', '_', 'g')) || ';'
+     FROM n
+     WHERE name ~ '^[0-9$]' OR name ~ '[\x20-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]'
+   ) s
+   ORDER BY step, stmt;
    ```
 
    `CREATE EXTENSION` 那行換成 §2 第 2 項查到 `public` 用到的 extension（名稱有 `-` 的加雙引號，寫在 `-c "..."` 裡是 `\"uuid-ossp\"`）：
@@ -505,7 +539,7 @@ App 名稱：
    - 第 4 行必須印出 0。報錯、沒印數字或不是 0，都不要往下做：不是 0 表示還有沒拿掉的 `pg_attver` 寫法。
      它只改 `ALTER TABLE ... ALTER COLUMN ... SET (...)` 這種行，表資料不會動；同一個欄位的其他選項（例如 `n_distinct`）會保留。
    - 第 6 行讓重新匯出的檔案不帶「撤掉所有角色對 `public` 的使用權」這一筆；少了它，平台匯入後 `public` 只剩明確授權的角色能用。
-   - 第 7、8 行只在 §2 第 11 項要改名時跑。第 7 行印出每一筆改名，`RENAME TO` 後面是新名稱。
+   - 第 7、8 行只在 §2 第 11 項要改名時跑。第 7 行印出每一筆刪註解與改名，`RENAME TO` 後面是新名稱。
    - 有全形符號、要自己改名的（§2 第 11 項種類結尾是 `?` 的），在第 7 行之後、第 8 行之前跑，例如：
      `docker exec dump-clean psql -U postgres -d clean -v ON_ERROR_STOP=1 -c 'ALTER POLICY "全形（讀）" ON public.notes RENAME TO 全形_讀;'`
    - 第 8 行只能剩種類結尾是 `?`、而且名稱都是字的列。有其他列表示還有名稱沒改到，不要往下做。
@@ -623,7 +657,7 @@ App 名稱：
 
    - 不加 `--yes` 時 CLI 會問「確定匯入？[y/N]」。在 Claude Code 對話框用 `!` 執行的指令答不了這個問題，CLI 會當成取消，什麼都沒匯入。
      agent 請使用者執行時，給加了 `--yes` 的那一行。
-   - 回 `toc_unparseable`：多半是 §2 第 9 項的函式或程序，或第 11 項名稱帶空白、標點的物件。整筆回滾、庫仍是空的；照該項處理後重新匯出再匯入，App 繼續維持停止。
+   - 回 `toc_unparseable`：多半是 §2 第 9 項的函式或程序，或第 11 項名稱帶空白、標點的物件與 policy 這類物件的註解。整筆回滾、庫仍是空的；照該項處理後重新匯出再匯入，App 繼續維持停止。
    - 記下 operation id。用 `aigo db status --operation <id>` 看進度，等到 `succeeded`。
    - 失敗：整筆回滾，庫仍是空的。讀失敗原因，修正後可重跑；決定不做就直接跳到「回退」。
    - 回 `outcome_unknown`：平台不知道匯入有沒有寫進去（例如平台元件剛好在更新，建立匯入工作時連線中斷）。
@@ -791,7 +825,7 @@ App 名稱：
 - **CLI session 過期**：匯入跑到一半 session 過期不影響匯入本身；之後的指令自動續期失敗時要重新登入。
 - **欄位帶 `pg_attver`**：Supabase 匯出的檔案在標準 PostgreSQL 17 還原失敗，要先清理（§2 第 8 項、§3 第 1 項）。
 - **匯入回 `toc_unparseable`**：Supabase 的 RPC 函式帶參數名，又有 Supabase 預設的授權。修正上線前要加 `--no-privileges`（§2 第 9 項）。
-- **policy 名稱帶空白也會 `toc_unparseable`**：Supabase Dashboard 的 policy 範本名稱帶空白，整筆匯入被拒。在本機副本改名再匯出（§2 第 11 項、§3 第 1 項）。
+- **policy 名稱帶空白、policy 有註解也會 `toc_unparseable`**：Supabase Dashboard 的 policy 範本名稱帶空白，整筆匯入被拒。在本機副本改名、刪註解再匯出（§2 第 11 項、§3 第 1 項）。
 - **匯入時答不了 y/N**：在對話框用 `!` 跑 `aigo db import`，確認問題被當成取消。加 `--yes`（§5 第 6 步）。
 - **停止後才要部署**：開機授權的程式在停機後才寫，部署被拒（`hosted_app_stopped`），只好先啟動舊版，網站顯示錯誤約 1–2 分鐘（§4 開頭）。
 - **找不到 SQL Migration**：左側選單沒有資料庫工作台的入口（§5 第 8 步）。
