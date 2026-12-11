@@ -72,7 +72,7 @@ _SHELL_ENV = {
 _ENV_SOURCES: dict[str, str] = {}
 
 # 設定檔必填欄位（租戶層）。app 層改由 `apps` 登錄表逐筆驗證，見 `validate_config`
-REQUIRED_FIELDS = ["base_url", "email"]
+REQUIRED_FIELDS = ["base_url"]  # email 不是必填：登入用 .env 的 AIGO_EMAIL；只有課程工作區會比對它
 
 # App 登錄表
 APP_KINDS = ("custom", "hosted")
@@ -286,7 +286,7 @@ def validate_config(config: dict) -> list[str]:
     """
     檢查必填欄位，回傳缺少的欄位名稱清單。
 
-    租戶層：`base_url`、`email`。app 層：登錄表每筆都要有 `id`（回報成 `apps.<alias>.id`）。
+    租戶層：`base_url`。app 層：登錄表每筆都要有 `id`（回報成 `apps.<alias>.id`）。
     **登錄表可以是空的**——純資料中心工作不需要 app。
 
     Args:

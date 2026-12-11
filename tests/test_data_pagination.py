@@ -1,8 +1,9 @@
 """Offline tests for aigo_data.py pagination inference and permission map."""
 import io
+import json
 import sys
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -112,6 +113,22 @@ class PermissionMapTest(unittest.TestCase):
         self.assertEqual(permission_for('DELETE', '/api/v1/erp/analytic/plans/1'), 'accounting.delete')
         self.assertEqual(permission_for('GET', '/api/v1/erp/partner-banks'), 'system.partner_banks')
         self.assertEqual(permission_for('GET', '/api/v1/erp/currencies'), 'system.reference_data')
+
+
+class DumpCountTest(unittest.TestCase):
+    # Phase 0 要報租戶自建表筆數；JSON 太長會截斷，agent 數不出來（2026-12-07 eval 實測）
+    def test_list_prints_count_to_stderr_and_keeps_stdout_json(self):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            aigo_data._dump([{'id': 1}, {'id': 2}, {'id': 3}], None)
+        self.assertEqual(json.loads(out.getvalue()), [{'id': 1}, {'id': 2}, {'id': 3}])
+        self.assertIn('共 3 筆', err.getvalue())
+
+    def test_dict_prints_no_count(self):
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            aigo_data._dump({'a': 1}, None)
+        self.assertEqual(err.getvalue(), '')
 
 
 if __name__ == '__main__':

@@ -64,6 +64,8 @@ https://xxx.apps.ai-go.app/…                  ❌ Custom App 執行期網域�
 }
 ```
 
+- `email` 可以留空：登入用 `.env` 的 `AIGO_EMAIL`，只有課程工作區（`aigo_learning_scope.py`）會拿它比對學員身分。
+  判斷有沒有登入用 `aigo_auth.py status`，不看這個欄位
 - `apps` 以 **alias** 當 key——alias 是對話與指令用的短名，UUID 只從表裡查；`apps` 可為空
 - 舊格式（頂層 `app_id`…）讀入時自動升級成 `apps.default` 一筆，檔案不動；
   `aigo_auth.py config migrate` 才會改寫檔案
@@ -119,7 +121,7 @@ https://xxx.apps.ai-go.app/…                  ❌ Custom App 執行期網域�
      判走 Hosted App 的 app 不走這個端點（`references/hosted-apps.md` §3）。
      完整契約與「起手式帶示範檔案要先清」等注意事項見
      `references/custom-app-dev-guide.md` §26
-   - 填入 `.aigo/config.json` 的 `email`；app 用 `aigo_auth.py app add <alias> --id <uuid>` 登錄
+   - app 用 `aigo_auth.py app add <alias> --id <uuid>` 登錄（`email` 可留空，見上方設定檔說明）
      （會自動回填 slug／name／access_mode；第一筆自動成為 `default_app`）。
      一個工作區有多個 app 時每個都登錄一筆，操作時用 alias 指定
 4. 建立憑證檔（**整台機器只需做一次**）：

@@ -405,6 +405,9 @@ def _dump(obj: Any, out: str | None) -> None:
         print(f"✅ 已寫入 {out}（{n} 筆）")
     else:
         print(text if len(text) < 20000 else text[:20000] + f"\n… （共 {len(text)} 字元，加 --out 落檔）")
+        if isinstance(obj, list):  # 長清單會截斷，筆數印在 stderr；先 flush，2>&1 時固定落在最後一行
+            sys.stdout.flush()
+            print(f"（共 {len(obj)} 筆）", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
