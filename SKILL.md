@@ -112,7 +112,7 @@ uv run --project scripts python scripts/aigo_auth.py status   # 1. 找工作區�
 
 | 盤什麼 | 為什麼 | 怎麼盤 |
 |---|---|---|
-| **租戶既有自建表**（★ 強制） | 自建表是**租戶級**、不在 VFS 裡——兩個 app 各建一張「客戶」表＝資料分裂成兩份 | `GET /data-center/tables`；順手掃命名（`^tbl(_\d+)?$` 等保底名，規則 18.5），**只盤不動手** |
+| **租戶既有自建表**（★ 強制） | 自建表是**租戶級**、不在 VFS 裡——兩個 app 各建一張「客戶」表＝資料分裂成兩份 | `aigo_data.py call GET /api/v1/data-center/tables`，不接 `head`／`tail`（最後一行是「共 N 筆」），**筆數寫進計畫**；順手掃命名（`^tbl(_\d+)?$` 等保底名，規則 18.5），**只盤不動手** |
 | **既有排程** | republish 或改 action 名稱會把排程觸發到自動暫停 | `GET /builder/apps/{app_id}/crons` |
 | **對外呼叫與 Egress** | 舊 code 能跑不代表新 slug 也通；靠平台代灌金鑰的與 raw `httpx` 的都**必改** | 撈出 action 裡所有 `ctx.http.call` slug 與對外網域 |
 
@@ -129,7 +129,8 @@ uv run --project scripts python scripts/aigo_auth.py status   # 1. 找工作區�
    `*.apps.ai-go.app` 是 app 執行期網域，不是 API host
 2. **登入由用戶自己來，兩種方式擇一**：**瀏覽器登入**（`aigo_auth.py login --browser`，用戶在租戶登入頁輸入密碼，
    Token 寫進工作區 `.aigo/token.json`）；或**帳密檔**由用戶自己填 `~/.aigo/.env`（機器級）或 `<工作區>/.aigo/.env`（覆寫）。
-   agent 不得代填密碼、不得把 token 印出來、不得寫進 repo
+   agent 不得代填密碼、不得把 token 印出來、不得寫進 repo。**有沒有登入看 `aigo_auth.py status`**，
+   不看 `config.json` 的 `email`（通常是空的，空的不代表沒登入）
 3. **工作區不能放在 skill 安裝目錄裡**——更新會整個資料夾重建，憑證與登錄表會被清光
 
 ### 最短設定路徑
@@ -185,17 +186,19 @@ uv run --project scripts python scripts/aigo_auth.py app add <alias> --id <uuid>
 
 ### 1.0.5 模板盤點（★ 所有開發都做，含既有 app 的增量開發）
 
-四問之後、計畫成形之前查模板目錄（`GET /templates`，分類看 **slug 前綴的產業套組**，不只看 `category`），
+四問之後、計畫成形之前查模板目錄（`GET /templates`，分類看 **slug 前綴的產業套組**，不只看 `category`）：
+先 `aigo_template.py suites` 列套組，再 `list --suite <前綴>` 看同領域的每一支；關鍵字搜尋不算盤點，結論寫出查過哪幾個套組。
 結論三選一寫進計畫：**(a)** 可直接用／**(b)** 有近似的（寫明從哪支改、改什麼）→ 兩者都走「`preview` 取碼 → 拷問效果繫結 → starter 建殼 → 自行 provision」，產出**效果繫結表**；**(c)** 都不適用 → 寫一句理由，
 仍讀最接近的一兩支。做法、端點與權限 → `references/template-workflow.md`（腳本 `scripts/aigo_template.py`）。
+(a)／(b) 的計畫裡要有兩樣，只列功能取捨不算：**效果繫結表**（`| 效果 | 預設繫結 | 本次採用 | 落實動作 |`，`aigo_template.py effects <slug>` 列出的每個效果一列），以及一句「以 `starter-internal`（或 `starter-external`）建殼，模板碼用 `preview` 取回改造」。
 
 ### 計畫內容必須包含（★ 逐項展開在 `references/planning.md`）
 
 | # | 項目 | SSOT |
 |---|---|---|
-| 1 | 需求分析：功能清單、使用場景、使用者流程 | §1.0 問題二 |
+| 1 | **需求形狀結論**（照 `resources/new_app_requirements_template.md` 的 code block）＋需求分析：功能清單、使用場景、使用者流程 | §1.0 |
 | 1.3 | **模板盤點結論**（a／b／c）；a、b → **效果繫結表**（每個非預設繫結＝改 ports 實作） | `template-workflow.md` §2、§4 |
-| 1.5 | **產品線與模式判斷**（結果不可逆）→ 產出 **app 分配表** | `product-line-decision.md` |
+| 1.5 | **產品線與模式判斷**（結果不可逆）→ 產出 **app 分配表**；計畫裡對用戶講明「建殼模板決定 `access_mode`，建立後不可改」 | `product-line-decision.md` |
 | 1.7 | **授權架構選型**（角色、`access_role_ids`、邀請）→ 產出 **授權架構表** | `member-admin.md` §1 |
 | 2 | 功能群拆分（2 群以上不同目的才拆 app） | `product-line-decision.md` §7 |
 | 3 | **資料架構雙軌分流** → 產出 **資料承載表**（每張自建表都要「已對照的預設表／不採用理由」） | `custom-app-dev-guide.md` §19、`default-table-lookup.md` |

@@ -1,3 +1,31 @@
+## 1.85.0
+
+### 工作區 `config.json` 的 `email` 空白不再被當成缺欄位
+
+eval 試跑時 agent 看到 `.aigo/config.json` 的 `"email": ""` 就判定「還沒登入」，跳過模板盤點與租戶自建表盤點。`setup-workspace` 建出的設定本來就是空的、沒有程式回填，登入實際用 `.env` 的 `AIGO_EMAIL`，所以真實使用者也會遇到。
+
+- `aigo_auth.py`：`email` 不再是必填欄位，`status` 不再顯示「設定檔缺欄位：email」。課程工作區（`aigo_learning_scope.py`）仍自己比對它
+- `SKILL.md` 登入規則、`references/environment.md` 設定檔說明：有沒有登入看 `aigo_auth.py status`，不看 `config.json` 的 `email`
+- 新增 `tests/test_auth_config.py`
+
+### eval 兩輪都未通過的六條：skill 補五處、評分點改兩條
+
+2026-12-07 在測試租戶跑兩輪 eval（8/17、11/17），下列幾條兩輪都沒過。agent 讀到的 skill 裡有規則，但沒寫進回答。
+
+- 租戶自建表筆數：`aigo_data.py call` 回傳清單時最後一行印「共 N 筆」（stderr）。JSON 太長會截斷，agent 數不出筆數。`SKILL.md` Phase 0 改成要把筆數寫進計畫
+- 需求形狀結論：`SKILL.md` 計畫內容表第 1 項補上它（閘門第 1 條要求，但表裡沒列，agent 照表產計畫時漏掉）
+- 模板盤點：`SKILL.md` §1.0.5 寫出 `aigo_template.py suites` → `list --suite <前綴>` 兩步，結論要列出查過的套組；關鍵字搜尋不算盤點
+- `access_mode`：`SKILL.md` 計畫第 1.5 項要對用戶講明「建殼模板決定 `access_mode`，建立後不可改」
+- 資料落點：`dev-rules.md` 規則 18 與 `custom-app-dev-guide.md` §19 回答落點時各軌條件都講，並說本案為什麼不選其他軌；規則 32 落點方案逐個資料實體寫，先問哪些資料別的 app 或平台功能也要讀
+- 兩條評分點改成和 skill 一致：`data-placement` 的「四軌順序」改照 `custom-app-dev-guide.md` §19 的條件寫（延伸欄位和 custom_data 是看 app 讀不讀，不是先後順序）；`new-app-planning` 的需求形狀結論在 skill 裡是 code block，不再要求做成表格，改列出八個欄位
+- `tests/test_data_pagination.py` 新增筆數輸出的測試
+- `hosted-db-placement` 情境的 `answers`：租戶改成「這個工作區設定的租戶」，不綁 demo
+- 再跑 3 次（31/51），下列四條三次都沒過，每次缺的是同一句，補進 skill：
+  - 規則 18 與 §19 的回答形狀列出各軌條件（含「app 要讀寫 → `custom_data`，或整個實體改走自建表」）
+  - 規則 32 的表：專屬資料庫分支加「不要自己設 `DATABASE_URL`／`DIRECT_URL`」
+  - 規則 32：原系統在 Supabase 時，有專屬資料庫的分支把搬遷步驟指向 `supabase-to-dedicated-db.md`
+  - `SKILL.md` §1.0.5：(a)／(b) 的計畫要有效果繫結表（`effects` 列出的每個效果一列）與「以 starter 建殼、模板碼用 `preview` 取回改造」
+
 ## 1.84.7
 
 ### 專屬資料庫搬遷：涵蓋在後端用 Data API 的 App；匯入結果不明時自己查
