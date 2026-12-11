@@ -351,10 +351,14 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
       切換時，§5 第 10 步把 `SUPABASE_DB_URL`、`SUPABASE_URL` 和金鑰變數一起刪掉。
 
 11. **名稱帶空白、標點或以數字開頭的物件**：平台匯入前會先讀封存檔的目錄，目錄裡的名稱不加引號。
-    名稱帶空白或標點（`_`、`$` 除外，全形標點也算）或以數字開頭，整筆匯入就回 `toc_unparseable`。
+    名稱有下面任一種，整筆匯入就回 `toc_unparseable`：
+    - 空白或標點，`_` 除外；`$` 只能不在開頭。全形標點和符號（例如 `（`、`★`）也算。
+    - 以數字開頭。
+    - 函式名稱有英文字母、數字、`_`、`$` 以外的字，包括中文和 `é`。
+
     Supabase Dashboard 的 policy 範本就會產生這種名稱，例如 `Enable read access for all users`。
-    英文大小寫混用和中文名稱沒有問題。平台在修這個問題（2026-12-11）；正式環境確認上線前照下面做，
-    要確認時問平台：「專屬資料庫匯入是否已接受名稱帶空白或標點的物件」。
+    英文大小寫混用沒有問題；函式以外的物件用中文名稱也沒有問題。平台已知這個問題（2026-12-11）；
+    要知道正式環境改好了沒，問平台：「專屬資料庫匯入是否已接受名稱帶空白或標點的物件」。沒改好之前照下面做。
 
     先把下面的查詢存成 `$HOME/db-cutover/odd-names.sql`（§3 第 1 項還要用），對 Supabase 跑一次：
 
@@ -369,20 +373,29 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
       UNION ALL SELECT 'statistics', stxname::text, stxname::text FROM pg_statistic_ext WHERE stxnamespace = 'public'::regnamespace
       UNION ALL SELECT 'function', p.oid::regprocedure::text, proname::text FROM pg_proc p WHERE pronamespace = 'public'::regnamespace
       UNION ALL SELECT 'type', t.oid::regtype::text, typname::text FROM pg_type t WHERE typnamespace = 'public'::regnamespace AND typtype IN ('e', 'd', 'r', 'm')
-      UNION ALL SELECT 'serial column', a.attrelid::regclass::text, a.attname::text FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum JOIN pg_class c ON c.oid = d.adrelid
-        WHERE c.relnamespace = 'public'::regnamespace AND pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%'
+      UNION ALL SELECT 'serial column', a.attrelid::regclass::text, a.attname::text FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+        WHERE c.relnamespace = 'public'::regnamespace AND EXISTS (SELECT 1 FROM pg_depend s
+          WHERE s.refobjid = a.attrelid AND s.refobjsubid = a.attnum AND s.classid = 'pg_class'::regclass AND s.deptype = 'a')
+    ), flagged AS (
+      SELECT kind, obj, name,
+             name ~ '^[0-9$]' OR name ~ '[\x20-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]' AS bad,
+             name ~ '[^\x01-\x7f]' AS non_ascii
+      FROM names
     )
-    SELECT kind, obj, name FROM names
-    WHERE name ~ '^[0-9$]' OR name ~ '[\x20-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]'
+    SELECT CASE WHEN bad OR kind = 'function' THEN kind ELSE kind || '?' END, obj, name
+    FROM flagged WHERE bad OR non_ascii
     ORDER BY 1, 2, 3;
     ```
 
-    - 0 列：不用處理。名稱帶全形標點的，這個查詢列不出來；盤點時看到這種名稱，照下面兩點處理。
-    - 只有 `policy`、`trigger`、`constraint`、`index`、`statistics`、`rule`：§3 第 1 項清理時在本機副本改名，不動 Supabase。
-      先在 App 程式裡搜尋每個舊名稱（例如用約束名稱判斷是哪種錯誤），有用到的要連程式一起改。
+    - 0 列：不用處理。
+    - 種類結尾是 `?` 的（例如 `policy?`）：名稱有中文這類非英文的字，查詢分不出是字還是全形符號，要自己看。
+      都是字（例如 `讀取自己的`）就不用處理；有全形標點或符號的，照下面兩點依種類處理，但 §3 的改名 SQL 不會改它，要自己改名。
+    - 種類是 `policy`、`trigger`、`constraint`、`index`、`statistics`、`rule`：§3 第 1 項清理時在本機副本改名，不動 Supabase。
+      新名稱是把空白和標點換成 `_`，開頭是數字或 `$` 的前面加 `x_`。先在 App 程式裡搜尋每個舊名稱（例如用約束名稱判斷是哪種錯誤），
+      有用到的，程式要同時認得新舊名稱，在切換前部署。
       寫在 `CREATE TABLE` 裡的 CHECK 約束也會列出來，它其實不影響匯入，跟著改名也沒關係。
-    - 有 `relation`（表、view、sequence）、`function`、`type` 或 `serial column`：App 用名稱找這些物件，
-      改名就要連程式一起改，本文沒有實測這條路。停下來問平台上面那句話，平台確認上線前不要切換。
+    - 種類是 `relation`（表、view、sequence）、`function`、`type` 或 `serial column`（`?` 結尾且有符號的也算）：
+      App 用名稱找這些物件，改名就要連程式一起改，本文沒有實測這條路。停下來問平台上面那句話，平台改好之前不要切換。
 
 盤點結果有任何一項不確定，先停下來問，不要帶著進切換。
 
@@ -455,7 +468,7 @@ App 名稱：
      SELECT 'policy' AS kind, format('ALTER POLICY %I ON %s RENAME TO ', polname, polrelid::regclass) AS stmt, polname::text AS name
        FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relnamespace = 'public'::regnamespace
      UNION ALL SELECT 'trigger', format('ALTER TRIGGER %I ON %s RENAME TO ', tgname, tgrelid::regclass), tgname::text
-       FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal
+       FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal AND t.tgparentid = 0
      UNION ALL SELECT 'constraint', format('ALTER TABLE %s RENAME CONSTRAINT %I TO ', conrelid::regclass, conname), conname::text
        FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conrelid <> 0
      UNION ALL SELECT 'index', format('ALTER INDEX %s RENAME TO ', c.oid::regclass), c.relname::text
@@ -482,7 +495,7 @@ App 名稱：
    docker exec dump-clean bash -o pipefail -c "pg_restore -f - /work/trial.dump | sed -E '/^ALTER TABLE ONLY .* ALTER COLUMN .* SET \(/{ /SET \(pg_attver=[0-9]+\);\$/d; s/, pg_attver=[0-9]+//g; s/pg_attver=[0-9]+, //g; }' > /tmp/clean.sql && { grep -c -E '^ALTER TABLE ONLY .* ALTER COLUMN .*pg_attver' /tmp/clean.sql || true; }"
    docker exec dump-clean psql -U postgres -d clean -v ON_ERROR_STOP=1 -1 -q -f /tmp/clean.sql
    docker exec dump-clean psql -U postgres -d clean -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA public TO PUBLIC;"
-   docker exec dump-clean bash -o pipefail -c "psql -U postgres -d clean -X -At -v ON_ERROR_STOP=1 -f /work/rename-gen.sql > /tmp/rename.sql && psql -U postgres -d clean -X -q -v ON_ERROR_STOP=1 -1 -f /tmp/rename.sql && wc -l < /tmp/rename.sql"
+   docker exec dump-clean bash -o pipefail -c "psql -U postgres -d clean -X -At -v ON_ERROR_STOP=1 -f /work/rename-gen.sql > /tmp/rename.sql && psql -U postgres -d clean -X -q -v ON_ERROR_STOP=1 -1 -f /tmp/rename.sql && cat /tmp/rename.sql"
    docker exec dump-clean psql -U postgres -d clean -X -At -f /work/odd-names.sql
    docker exec dump-clean pg_dump -U postgres -Fc -n public -d clean -f /work/trial-clean.dump
    docker rm -f dump-clean
@@ -492,8 +505,11 @@ App 名稱：
    - 第 4 行必須印出 0。報錯、沒印數字或不是 0，都不要往下做：不是 0 表示還有沒拿掉的 `pg_attver` 寫法。
      它只改 `ALTER TABLE ... ALTER COLUMN ... SET (...)` 這種行，表資料不會動；同一個欄位的其他選項（例如 `n_distinct`）會保留。
    - 第 6 行讓重新匯出的檔案不帶「撤掉所有角色對 `public` 的使用權」這一筆；少了它，平台匯入後 `public` 只剩明確授權的角色能用。
-   - 第 7、8 行只在 §2 第 11 項要改名時跑。第 7 行印出改了幾個名稱；第 8 行必須沒有輸出，有輸出表示還有名稱沒改到，不要往下做。
-     第 7 行報 `already exists`：兩個舊名稱改完撞名（例如 `own notes` 和 `own-notes`）。刪掉容器從頭再跑，
+   - 第 7、8 行只在 §2 第 11 項要改名時跑。第 7 行印出每一筆改名，`RENAME TO` 後面是新名稱。
+   - 有全形符號、要自己改名的（§2 第 11 項種類結尾是 `?` 的），在第 7 行之後、第 8 行之前跑，例如：
+     `docker exec dump-clean psql -U postgres -d clean -v ON_ERROR_STOP=1 -c 'ALTER POLICY "全形（讀）" ON public.notes RENAME TO 全形_讀;'`
+   - 第 8 行只能剩種類結尾是 `?`、而且名稱都是字的列。有其他列表示還有名稱沒改到，不要往下做。
+   - 第 7 行報 `already exists`：兩個舊名稱改完撞名（例如 `own notes` 和 `own-notes`）。刪掉容器從頭再跑，
      跑第 7 行之前先自己把其中一個改成別的名稱（例如 `ALTER POLICY "own-notes" ON public.notes RENAME TO own_notes_2;`）。
    - 第 5 行報 `role "<名稱>" does not exist`：封存檔裡的授權用到其他 Supabase 角色。在第 2 行補一個 `CREATE ROLE <名稱> NOLOGIN;`，刪掉容器從頭再跑。
    - 之後的檢查、還原演練與匯入都用清理後的檔案。正式匯出時同樣要做一次（§5 第 5 步），所以清理的時間要算進停機時間（第 4 項）。

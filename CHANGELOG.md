@@ -2,7 +2,7 @@
 
 ### 專屬資料庫搬遷：名稱帶空白或標點的物件會讓匯入回 `toc_unparseable`
 
-- `references/supabase-to-dedicated-db.md` §2 新增第 11 項：查出名稱帶空白、標點或以數字開頭的物件。Supabase Dashboard 的 policy 範本名稱帶空白，很多專案都會中。
+- `references/supabase-to-dedicated-db.md` §2 新增第 11 項：查出名稱帶空白、標點或以數字開頭的物件，以及名稱有非英文字的函式。Supabase Dashboard 的 policy 範本名稱帶空白，很多專案都會中。
   - policy、trigger、約束、索引這類只在本機副本改名，不動 Supabase。
   - 表、函式、型別的名稱 App 會用到，平台確認修正上線前不切換。
 - §3 第 1 項的清理指令加上改名的兩行；§5 第 6 步與 §9 補上這個原因。
