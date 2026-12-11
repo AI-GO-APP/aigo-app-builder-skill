@@ -362,9 +362,9 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 
     平台分兩段修正，2026-12-11 兩段都還沒上線。正式環境上線了沒，問平台這兩句：
     - 第一段：「專屬資料庫匯入是否已接受名稱帶空白或標點的 policy、trigger、約束、rule，以及它們的註解」。
-    - 第二段：「是否已接受名稱帶空白、標點、以數字開頭或有中文的表、view、sequence、索引、statistics、函式、型別」。
+    - 第二段：「專屬資料庫匯入是否已接受名稱帶空白、標點、以數字或 `$` 開頭的表、view、sequence（含 serial 欄位的）、索引、statistics、函式、型別，以及名稱有非英文字的函式」。
 
-    兩段都上線了，這一項不用處理。沒上線的照下面做。
+    沒上線的那段照下面做。兩段都上線後，種類結尾是 `!` 的列仍要處理；其他列要不要處理，問第二段時一併確認。
 
     先把下面的查詢存成 `$HOME/db-cutover/odd-names.sql`（§3 第 1 項還要用），對 Supabase 跑一次：
 
@@ -372,6 +372,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     WITH names(kind, obj, name) AS (
       SELECT CASE c.relkind WHEN 'i' THEN 'index' WHEN 'I' THEN 'index' ELSE 'relation' END, c.oid::regclass::text, c.relname::text
         FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace
+          AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = c.oid AND k.contype IN ('p', 'u', 'x'))
       UNION ALL SELECT 'policy', polrelid::regclass::text, polname::text FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relnamespace = 'public'::regnamespace
       UNION ALL SELECT 'trigger', tgrelid::regclass::text, tgname::text FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal
       UNION ALL SELECT 'constraint', CASE WHEN conrelid <> 0 THEN conrelid::regclass::text ELSE contypid::regtype::text END, conname::text FROM pg_constraint
@@ -386,11 +387,12 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
             AND EXISTS (SELECT 1 FROM pg_class q WHERE q.oid = s.objid AND q.relkind = 'S'))
     ), flagged AS (
       SELECT kind, obj, name,
-             name ~ '^[0-9$]' OR name ~ '[\x20-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]' AS bad,
+             name <> btrim(name, ' ') OR name ~ '[\x01-\x1f\x5c\x7f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]' AS always,
+             name ~ '^[0-9$]' OR name ~ '[\x01-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]' AS bad,
              name ~ '[^\x01-\x7f]' AS non_ascii
       FROM names
     )
-    SELECT CASE WHEN bad OR kind = 'function' THEN kind ELSE kind || '?' END, obj, name
+    SELECT CASE WHEN always THEN kind || '!' WHEN bad OR kind = 'function' THEN kind ELSE kind || '?' END, obj, name
     FROM flagged WHERE bad OR non_ascii
     UNION ALL
     SELECT 'comment', pg_describe_object(d.classoid, d.objoid, d.objsubid), ''
@@ -403,18 +405,20 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     ```
 
     - 0 列：不用處理。
+    - 種類結尾是 `!` 的（例如 `policy!`）：名稱開頭或結尾是空白，或有 `\`、看不見的控制字元。兩段上線後仍會被拒，不看上面兩段，照下面依種類處理。
     - 只有第一段上線：種類是 `policy`、`trigger`、`constraint`、`rule`、`comment` 的列不用處理，結尾是 `?` 的也一樣。
-      名稱開頭或結尾是空白的除外，這種仍照下面處理。其他種類照下面做。
+      結尾是 `!` 的除外。其他種類照下面做。
     - 種類結尾是 `?` 的（例如 `policy?`）：名稱有中文這類非英文的字，查詢分不出是字還是全形符號，要自己看。
       都是字（例如 `讀取自己的`）就不用處理；有全形標點或符號的，照下面兩點依種類處理，但 §3 的改名 SQL 不會改它，要自己改名。
     - 種類是 `policy`、`trigger`、`constraint`、`index`、`statistics`、`rule`：§3 第 1 項清理時在本機副本改名，不動 Supabase。
-      新名稱是把半形空白和標點換成 `_`，開頭是數字或 `$` 的前面加 `x_`。先在 App 程式裡搜尋每個舊名稱（例如用約束名稱判斷是哪種錯誤），
+      新名稱是把半形空白、標點和 `!` 那幾種字換成 `_`，開頭是數字或 `$` 的前面加 `x_`。先在 App 程式裡搜尋每個舊名稱（例如用約束名稱判斷是哪種錯誤），
       有用到的，程式要同時認得新舊名稱，在切換前部署。
       寫在 `CREATE TABLE` 裡的 CHECK 約束也會列出來，它其實不影響匯入，跟著改名也沒關係。
     - 種類是 `comment`：§3 第 1 項清理時在本機副本刪掉這幾條註解，改名的 SQL 會一起做，不動 Supabase。
       App 讀這些註解的話要另外處理（少見）。
-    - 種類是 `relation`（表、view、sequence）、`function`、`type` 或 `serial column`（`?` 結尾且有符號的也算）：
+    - 種類是 `relation`（表、view、sequence）、`function`、`type` 或 `serial column`（結尾是 `?` 且有符號的、結尾是 `!` 的也算）：
       App 用名稱找這些物件，改名就要連程式一起改，本文沒有實測這條路。停下來問平台第二段那句話，第二段上線前不要切換。
+      結尾是 `!` 的，第二段上線後也會被拒，一樣先問平台再切換。
 
 盤點結果有任何一項不確定，先停下來問，不要帶著進切換。
 
@@ -480,7 +484,7 @@ App 名稱：
    **例外**：§2 第 9 項要求加 `--no-privileges` 或 `--no-comments` 的，試跑與正式匯出都加在 `pg_dump` 後面（例如 `pg_dump -Fc -n public --no-privileges ...`）。
 
    **§2 第 8 項查到 `pg_attver`，或第 11 項要改名或刪註解的，要先清理**：在本機 PostgreSQL 17 還原一次、拿掉 `pg_attver`、改名、刪註解，再重新匯出。不碰 Supabase。
-   要改名或刪註解的（§2 第 11 項只查到 `comment` 也算），先把下面的查詢存成 `$HOME/db-cutover/rename-gen.sql`，它會產生刪註解與改名的 SQL：
+   要改名或刪註解的（§2 第 11 項第一段沒上線時，只查到 `comment` 也算），先把下面的查詢存成 `$HOME/db-cutover/rename-gen.sql`，它會產生刪註解與改名的 SQL：
 
    ```sql
    WITH n AS (
@@ -520,9 +524,9 @@ App 名稱：
      SELECT 1 AS step, stmt FROM comments WHERE stmt IS NOT NULL
      UNION ALL
      SELECT 2, stmt || quote_ident(regexp_replace(CASE WHEN name ~ '^[0-9$]' THEN 'x_' || name ELSE name END,
-                                                  '[\x20-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]', '_', 'g')) || ';'
+                                                  '[\x01-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]', '_', 'g')) || ';'
      FROM n
-     WHERE name ~ '^[0-9$]' OR name ~ '[\x20-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]'
+     WHERE name ~ '^[0-9$]' OR name ~ '[\x01-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]'
    ) s
    ORDER BY step, stmt;
    ```
