@@ -2,14 +2,17 @@
 
 > **適用**：Hosted App 目前用連線字串（環境變數，名稱不限）直連外接的 Supabase PostgreSQL，租戶已經開通
 > AI GO 專屬資料庫（一租戶一顆 PostgreSQL 17），要把資料搬進去並讓 App 改連專屬資料庫。
+> App 在**後端**用 `supabase-js`／REST（Data API）配 secret（service role）金鑰讀寫 `public` 的表，也適用：
+> 先把那些呼叫改寫成直連，切換前部署上線（§2 第 10 項），其餘照本文做。
 > **不適用**：資料要進平台表（Custom App、ERP 或其他平台功能要讀的資料，或租戶沒有專屬資料庫；`dev-rules.md` 規則 32、
 > `hosted-apps.md` §7.1）；來源不是 PostgreSQL；App 用到 Supabase 的
-> Auth、Storage、Realtime、Edge Functions，或用 `supabase-js`／REST（Data API）讀寫資料而不是直連。
-> 這份只搬 `public` schema 的資料，那些功能要另外處理（檢查方式見 §2 第 3 項）。
+> Auth、Storage、Realtime、Edge Functions，或在**瀏覽器端**用 anon／publishable 金鑰直接讀寫資料。
+> 這份只搬 `public` schema 的資料，那些功能要另外處理（檢查方式見 §2 第 3、10 項）。
 >
 > **來源**：2026-12-03～04 一個正式租戶的實際切換（48 張表、956 萬列、封存檔 2.1 GiB，停機 84 分鐘）
 > 與之前的 UAT 演練；2026-12-04 由第二個搬遷案對照後補上缺口，同日重跑一次第二個搬遷案的模擬再補，§3 第 4 項的小表數字另有一次本機測試。
 > 2026-12-10 用一個 Supabase 專案在 UAT 完整模擬一次搬遷（20 張表、48 萬列），補上 §2 第 8、9 項、§3 第 1 項的例外與清理、§4 的部署時機、§5 第 6、8 步。
+> 同日再用一個在後端以 Data API 讀寫的 App 模擬一次（同樣 20 張表、48 萬列），補上 §2 第 10 項與 §5 第 6 步的 `outcome_unknown`。
 > 標「實測」的數字出自第一次切換，換一顆庫會不同。
 
 ## 目錄
@@ -38,9 +41,10 @@
 | 匯入不給 `tenant_app` 授權、保留 RLS | 匯入後的表**沒有**給 `tenant_app` 的授權（給 Supabase 三個角色與 `PUBLIC` 的授權會帶進來，見 §3 第 1 步；匯出加了 `--no-privileges` 的不會），RLS 開關照原樣保留。不處理的話 App 會讀不到資料（§5 第 8 步）。帶 `FORCE ROW LEVEL SECURITY` 的表匯入得進去，但之後要從專屬資料庫匯出時會被拒，先在來源端取消。 |
 | 起始規格固定 | 每個租戶的專屬資料庫開通時都是最小機型、20 GB 空間，連線上限 `tenant_app` 60、`tenant_owner` 10。**正式環境目前租戶不能自己升規格或加大空間**，要調整只能請平台團隊做（§2.1）。 |
 | 需要停機 | 匯出前 App 必須完全停止，直到在專屬資料庫上啟動為止。 |
-| 匯入不能取消 | 送出後只能等它成功或失敗。失敗會整筆回滾，庫仍是空的，可以重跑。 |
+| 匯入不能取消 | 送出後只能等它成功或失敗。失敗會整筆回滾，庫仍是空的，可以重跑。結果是 `outcome_unknown` 時先自己查庫是不是空的（§5 第 6 步）。 |
 | 唯讀查詢有時間預算 | `aigo db query` 一次呼叫總共 60 秒。大表 `count(*)` 會逾時，核對列數要用匯入報告（§5 第 7 步）。 |
 | 只有平台內連得到 | 專屬資料庫沒有對外位址，平台外的程式不能用 PostgreSQL 連線直連。現在從平台外直連 Supabase 的程式，切換前要改寫（做法見 §2 第 6 項）。 |
+| 沒有 Data API 的金鑰 | 專屬資料庫可以開 REST 入口，但沒有 Supabase 那種 secret／service role 或 anon 金鑰：呼叫者一律以 `authenticated` 角色執行、受授權與 RLS 限制。正式環境只開放租戶自備簽章金鑰的模式，App 要自己簽 token，每張表還要補給 `authenticated` 的授權（開著 RLS 的再加 policy）；這條路沒有實測過，本文不採用。App 綁定後拿到的是連線字串（`DATABASE_URL`），所以用 `supabase-js`／REST 讀寫的 App 要先改成直連（§2 第 10 項）。 |
 | 連線字串是機密 | Supabase 連線字串只放在本機檔案（權限 600），不貼進對話、票、commit。專屬資料庫的連線字串由平台注入，租戶拿不到也不需要。 |
 
 ## 1. 角色與權限
@@ -72,11 +76,11 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 
 | 要什麼 | agent 自己拿 | 使用者要做的 |
 |---|---|---|
-| 哪個 App 連 Supabase | 用 §1 的登入 Profile 跑 `aigo hosted list --profile db`，再對每個 App 呼叫 `GET /api/v1/hosted-apps/{id}/runtime-settings`，**只取環境變數的名稱**（例如 `jq '.env_vars \| keys'`），不要印整個回應：沒標成機密的變數會回明文。不要呼叫 reveal。用 Deploy Token 列只會看到它綁的那一個 App，會漏 | 無 |
+| 哪個 App 連 Supabase | 用 §1 的登入 Profile 跑 `aigo hosted list --profile db`，再對每個 App 呼叫 `GET /api/v1/hosted-apps/{id}/runtime-settings`，**只取環境變數的名稱**（例如 `jq '.env_vars \| keys'`），不要印整個回應：沒標成機密的變數會回明文。不要呼叫 reveal。用 Deploy Token 列只會看到它綁的那一個 App，會漏。有 `SUPABASE_URL` 加一個金鑰變數（`SUPABASE_SERVICE_ROLE_KEY`、`SUPABASE_SECRET_KEY`、`SUPABASE_KEY` 這類）、沒有連線字串的，是用 Data API（§2 第 10 項） | 無 |
 | 專屬資料庫狀態 | `aigo db status --profile db`（§0 第一列） | 第一次要在瀏覽器登入（§1） |
 | Supabase 專案狀態、用量 | 用使用者的瀏覽器開 Supabase Dashboard 的專案首頁。只當參考，最後以第 1–3 項的查詢為準 | 在瀏覽器登入 Supabase |
 | Supabase 主機、使用者、port | Dashboard 上方的 **Connect** → 選 **Session pooler**（port 5432）。直連位址預設走 IPv6，本機常連不上（2026-12 的介面） | 無 |
-| Supabase 資料庫密碼 | 不讀、不印。先建好空的連線資訊檔（§3 第 1 步的 `.supa.env`，權限 600），再給使用者一行指令：從剪貼簿讀連線字串，只把密碼解碼後寫進 `PGPASSWORD`（不加引號，`--env-file` 會把引號當成密碼的一部分），畫面不印密碼。主機與 port 照上一列，不從這串取：App 用的常是 port 6543 | Supabase Dashboard 不顯示密碼。App 原本的連線變數裡通常就有：在 AI GO Dashboard 開這個 App →「環境變數」→ 該變數的眼睛圖示（讀取明文）→ 複製整串，跑 agent 給的指令，不貼進對話。**不要在 Supabase 重設密碼**，正在跑的 App 會斷線 |
+| Supabase 資料庫密碼 | 不讀、不印。先建好空的連線資訊檔（§3 第 1 步的 `.supa.env`，權限 600），再給使用者一行指令：從剪貼簿讀連線字串，只把密碼解碼後寫進 `PGPASSWORD`（不加引號，`--env-file` 會把引號當成密碼的一部分），畫面不印密碼。主機與 port 照上一列，不從這串取：App 用的常是 port 6543 | Supabase Dashboard 不顯示密碼。App 原本的連線變數裡通常就有：在 AI GO Dashboard 開這個 App →「環境變數」→ 該變數的眼睛圖示（讀取明文）→ 複製整串，跑 agent 給的指令，不貼進對話。**不要在 Supabase 重設密碼**，正在跑的 App 會斷線。用 Data API 的 App 沒有這個變數：先問建專案的人；真的沒人知道，才在 Supabase 的 Project Settings → Database 重設。重設前確認沒有程式用密碼連這顆庫（§2 第 6 項的排程、工具、本機腳本）。App 只用金鑰時，重設密碼應該不影響它（推論，模擬時沒有實際重設） |
 | App 原始碼 | 本機與 repo 找；找不到用 `aigo hosted clone`（第 5 項） | 都找不到時，問最近一次部署這個 App 的人 |
 
 盤點對 Supabase 只執行 SELECT。盤點發現要在來源端改的東西（搬 extension、改 policy 或預設值），是另外的變更：
@@ -251,7 +255,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
    **專屬資料庫不能從平台外用 PostgreSQL 連線直連**：它沒有對外位址，也沒有外部帳號或 IP 白名單可以申請。
    所以在平台外直連 Supabase 的程式（公司機器上的服務、排程、本機腳本），切換後就連不到。
    這些要在切換前改成呼叫 App 的 API，或改寫成 Hosted App 跑在平台上：新的 App 也要各自綁定（§5 第 11 步），
-   綁到的是同一顆。專屬資料庫的 REST 入口要成員本人登入，不能給機器上的服務用。
+   綁到的是同一顆。不要改用專屬資料庫的 REST 入口：它沒有可以發給機器的固定金鑰，租戶自備簽章金鑰的模式本文沒有實測（§0）。
    沒改完不能切換。要一台一台問清楚，漏掉一台還在寫 Supabase 的機器，它寫的資料就不會進專屬資料庫。
 7. **部署流程會不會重設環境變數**：`aigo hosted deploy` 不送也不改環境變數，部署用的是後台當下存的設定。
    要查的是 CI 或部署腳本有沒有另外寫環境變數：若每次都寫 `DATABASE_URL`，搬完後會把舊值帶回來。先拿掉。
@@ -294,6 +298,57 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
    - `--no-privileges` 的後果：Supabase 三個角色的授權不會帶進來（§3 第 1 項），`tenant_app` 的授權照樣由 §5 第 8 步補；
      函式回到 PostgreSQL 預設，`PUBLIC` 可以執行，選關掉 RLS 的照 §5 第 8 步撤掉。
      `--no-comments` 會丟掉所有註解，包括表與欄位的註解；App 讀註解的話要另外處理。
+10. **App 用 Data API（`supabase-js`／REST）讀寫**：專屬資料庫沒有 Data API 的金鑰（§0），這類 App 要先改成直連 PostgreSQL，
+    在 Supabase 上跑穩了才能切換。
+    - **怎麼認**：`package.json` 有 `@supabase/supabase-js`（Python 是 `supabase`），程式呼叫 `createClient(...)`、`.from('<表>')`、`.rpc(...)`；
+      環境變數是 `SUPABASE_URL` 加一個金鑰，沒有連線字串。
+    - **金鑰在哪裡用**：只在伺服器端程式、用 secret（service role）金鑰的，照本項改寫。前端打包進瀏覽器的程式碼
+      用 anon／publishable 金鑰直接讀寫的，靠的是 Supabase Auth 與 RLS，**不適用**，先停下來問平台。
+      程式另外用到 `.auth`、`.storage`、`.channel(`（Realtime）、`.functions.invoke` 的，照 §2 第 3 項也不適用。
+    - **改寫的形狀**：連線變數照第 5 項，讀 `SUPABASE_DB_URL`（新加的，連 Supabase）沒有才讀 `DATABASE_URL`；
+      每個 Data API 呼叫改成一句帶參數（`$1`）的 SQL，不要把輸入接進 SQL 字串。改完可以拿掉 `@supabase/supabase-js`。
+
+      | Data API 的寫法 | 直連的寫法 |
+      |---|---|
+      | `.from('t').select('a, b').eq('s', x).gte('d', y).order('id', { ascending: false }).limit(20)` | `SELECT a, b FROM t WHERE s = $1 AND d >= $2 ORDER BY id DESC LIMIT 20` |
+      | 嵌入多對一的關聯：`select('id, c:customers(name, city)')` | `LEFT JOIN customers c` 再用 `json_build_object(...)` 組成物件；外鍵是空的時回 `null`（`CASE WHEN c.id IS NULL THEN NULL ELSE ... END`）。寫成 `customers!inner(...)` 的是 `INNER JOIN` |
+      | 嵌入一對多的關聯：`select('id, items(sku, qty)')` | 回的是陣列：`COALESCE((SELECT json_agg(json_build_object('sku', i.sku, 'qty', i.qty)) FROM items i WHERE i.order_id = t.id), '[]')` |
+      | 計算欄位：`select('days:stay_days')` | `stay_days(t) AS days`（`t` 是表的別名） |
+      | `select('*', { count: 'exact', head: true })` | `SELECT count(*) FROM t` |
+      | `.rpc('fn', { q }).select('id, name')` | `SELECT id, name FROM fn(q => $1)` |
+      | `.upsert(row, { onConflict: 'email' }).select('id').single()` | `INSERT ... ON CONFLICT (email) DO UPDATE SET <每個送出的欄位> = EXCLUDED.<欄位> RETURNING id` |
+      | `.single()`：不是剛好 1 列就是錯誤；`.maybeSingle()`：0 列回 `null`，超過 1 列是錯誤 | 看 `rows.length`，照原本程式對錯誤或 `null` 的處理回應（例如 404） |
+      | 好幾個 `.insert()` 依序呼叫，各自一個請求 | 可以包在同一個交易（`BEGIN`／`COMMIT`），失敗時整筆回復 |
+
+    - **回應格式要和原本一模一樣**：App 的前端或其他呼叫端依賴回傳的 JSON。2026-12-10 的模擬改寫後，用 node-postgres 有三處和 Data API 不同：
+      - `bigint`、`numeric` 變成字串：設 `pg.types.setTypeParser(20, Number)` 與 `pg.types.setTypeParser(1700, parseFloat)`。
+      - `timestamptz` 格式不同（Data API 回 `2026-01-02T03:04:05+00:00`）：在 SQL 裡寫
+        `(to_json(<欄位> AT TIME ZONE 'UTC') #>> '{}') || '+00:00'`。
+      - 嵌入物件的鍵順序和 `select` 裡寫的順序不同：照改寫前存下的回應，在 `json_build_object` 裡排。
+
+      模擬的 App 沒有 `date` 與不帶時區的 `timestamp` 欄位：node-postgres 也會把它們轉成 JS 的 `Date`，輸出會依主機時區偏移，
+      有的話一樣要處理。其他 driver 會有各自的差異，所以一律用下面的快照比對，不要只看程式。
+    - **App 連 Supabase 用哪一串**：Supabase Dashboard 的 Connect → **Transaction pooler**（port 6543）。
+      Session pooler（port 5432）連線數很少，App 長時間連著、部署時兩個實例並存會整站出錯（`hosted-apps.md` §7.3）；
+      5432 只給 `pg_dump` 與本機檢查用。Transaction pooler 上帶參數的查詢可以用，具名的 prepared statement（node-postgres 的 `name:`）不行。
+    - **SSL**：用 node-postgres 連 Supabase 時，在連線字串後面加 `?sslmode=require&uselibpqcompat=true`（模擬在 5432 實測連得上；6543 未實測）。
+      平台綁定後注入的 `DATABASE_URL` 已經帶好 SSL 設定，不用改。
+    - **RLS**：secret 金鑰不受 RLS 限制，所以這類 App 現在等於沒有 RLS。§5 第 8 步建議選「關掉 RLS」，行為和現在一樣。
+    - **驗證與上線**（都在停機前，網站不停）：
+      1. 改寫前，對每個只讀的網址存一份線上回應（含帶參數的查詢，例如篩選、搜尋）。回應是真實資料，
+         存在 `$HOME/db-cutover/`（權限 700），§8 一起刪。
+      2. 本機用改寫後的程式連 Supabase（用 5432），比對每個只讀網址的回應，要逐字相同。本機這一份只能讀：
+         在程式的連線池加 `pool.on("connect", (c) => c.query("SET default_transaction_read_only = on"))`，跑一次
+         `SHOW default_transaction_read_only` 確認是 `on`，並關掉開機建表、排程這類會自己寫入的程式。
+         程式另外用 `new Client` 或第二個連線池的，也要加。5432 的連線很少，本機的連線池 `max` 設 2 就好。
+         連線字串裡的 `options=-c default_transaction_read_only=on` 沒有用：2026-12-10 實測 Supabase 的兩個 pooler 都會忽略它。
+         新增、修改這類會寫入的網址，只在 §3 的本機演練庫測，不要對正式的 Supabase 寫測試資料。
+         線上資料一直在變的話，比對前重存一次第 1 點的回應。
+      3. 在 App 的環境變數新增 `SUPABASE_DB_URL`（勾機密），值是上面的 Supabase 連線字串；部署改寫後的程式。
+         密碼照本節開頭的表取得，只寫進檔案或剪貼簿，不貼進對話。
+      4. 上線前後各存一次回應並比對（部署前用舊版重存，避免資料剛好變了），全部相同才排停機。
+
+      切換時，§5 第 10 步把 `SUPABASE_DB_URL`、`SUPABASE_URL` 和金鑰變數一起刪掉。
 
 盤點結果有任何一項不確定，先停下來問，不要帶著進切換。
 
@@ -450,7 +505,7 @@ App 名稱：
 每一步做完、驗過，才做下一步。
 
 **App 停止後不能部署**：部署、重新部署、重啟都會回 409 `hosted_app_stopped`，要先啟動。
-所以切換需要的程式改動（§2 第 5 項的變數備援、§5 第 8 步選在 App 開機時授權的程式）都要在第 3 步**之前**部署上線，
+所以切換需要的程式改動（§2 第 5 項的變數備援、§2 第 10 項的 Data API 改寫、§5 第 8 步選在 App 開機時授權的程式）都要在第 3 步**之前**部署上線，
 並確認它在 Supabase 上照常運作。停止後才發現要改程式，只能先啟動舊版再部署，中間網站會開得起來但讀不到資料。
 
 1. **通知使用者，停掉 App 以外的寫入來源**（§2 第 6 項）。暫停自動部署。
@@ -491,7 +546,19 @@ App 名稱：
    - 回 `toc_unparseable`：多半是 §2 第 9 項的函式或程序。整筆回滾、庫仍是空的；照第 9 項加參數重新匯出再匯入，App 繼續維持停止。
    - 記下 operation id。用 `aigo db status --operation <id>` 看進度，等到 `succeeded`。
    - 失敗：整筆回滾，庫仍是空的。讀失敗原因，修正後可重跑；決定不做就直接跳到「回退」。
-   - 回 `outcome_unknown`：**不要重跑**，找平台確認實際結果。
+   - 回 `outcome_unknown`：平台不知道匯入有沒有寫進去（例如平台元件剛好在更新，建立匯入工作時連線中斷）。
+     匯入在單一交易裡還原，庫只會是空的或資料完整，不會只有一半。**App 維持停止，不要先回退**，自己查：
+     1. `aigo db status --operation <id>` 不再顯示「執行環境清理中」。
+     2. 查 `public` 有幾張表：
+
+        ```bash
+        aigo db query "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"
+        ```
+
+     3. 是 0：直接用同一行指令再匯入一次。平台寫入前會再確認庫是空的，不是空的就以 `target_not_empty` 拒絕，不會寫兩次。
+        CLI 印的「不要重新執行同一作業」不影響這個做法。再匯入一次仍不是 `succeeded`，就停下來找平台，不要反覆重跑。
+     4. 和封存檔的表數相同：匯入其實成功了，照第 7 步核對列數；匯入報告是空的，就對每張表 `count(*)`，大表逾時的請平台提供列數。
+     5. 介於兩者之間：不應該發生，停下來找平台。
 7. **核對列數**：平台的匯入報告有逐表列數，但 `aigo db status --operation <id>` 目前只印表名、不印列數，也沒有 `--json`。
    逐表列數有兩種拿法：用 `system.admin` 成員的登入 session 呼叫
    `GET /api/v1/tenant/compute/database/transfers/{operation_id}`，回應的 `report.tables[].rows` 就是逐表列數；`report` 是空的就請平台提供。先確認表名清單與盤點一致。
@@ -554,7 +621,7 @@ App 名稱：
    選哪一個都要使用者明確同意。關掉 RLS 等於存取控制全交給 App。
    之後新建的表不用再授權：`tenant_owner` 建的物件預設就會給 `tenant_app`。
 9. **再確認一次靜止**：§4 第 4 步的數字必須和匯出前相同。
-10. **拿掉環境變數**：從 App 的環境變數刪除 §2 第 5 項找到的所有資料庫連線變數。
+10. **拿掉環境變數**：從 App 的環境變數刪除 §2 第 5 項找到的所有資料庫連線變數。用 Data API 的 App，`SUPABASE_URL` 與金鑰變數一起刪（§2 第 10 項）。
    - 平台在 App 還有 `DATABASE_URL` 或 `DIRECT_URL` 時會拒絕綁定。其他名字平台不檢查，漏刪不會有任何提示。
    - 用 API 改時注意 `PUT runtime-settings` 是整份取代：先 `GET` 整份，只刪這幾個名字，其餘原樣送回；
      機密值送回遮罩代表保留。送出後再 `GET` 比對。用 Dashboard 的環境變數頁改則沒有這個問題。
@@ -622,7 +689,10 @@ App 名稱：
 
 - 部署設定裡永久拿掉 `DATABASE_URL` 與其他資料庫連線變數；之後不要再設。
   綁定期間自己設 `DATABASE_URL` 或 `DIRECT_URL` 會被平台拒絕（`reserved_by_database_binding`），但**其他名字的連線變數平台不會擋**。
-- 刪除本機的封存檔、連線資訊檔、回退值檔。這些都含機密或真實資料。
+- 用 Data API 的 App（§2 第 10 項）：觀察期結束、確定不回退後，到 Supabase 的 Project Settings → API Keys
+  撤銷 App 用過的 secret 金鑰。舊版的 `service_role` 金鑰要輪替 JWT secret 才會失效，這會讓同專案的 anon 金鑰也一起失效：
+  先確認沒有其他 App 或工具在用這個專案的金鑰。專案要關掉的，關掉就一起失效。
+- 刪除本機的封存檔、連線資訊檔、回退值檔，以及 §2 第 10 項存下的回應。這些都含機密或真實資料。
 - Supabase 專案保留一段觀察期（建議至少一週）再關。關之前把還在讀它的監看工具切走。
 - 觀察期內不要對 Supabase 寫入任何東西，否則兩邊資料分岔後無法回退。
 
@@ -644,3 +714,7 @@ App 名稱：
 - **匯入時答不了 y/N**：在對話框用 `!` 跑 `aigo db import`，確認問題被當成取消。加 `--yes`（§5 第 6 步）。
 - **停止後才要部署**：開機授權的程式在停機後才寫，部署被拒（`hosted_app_stopped`），只好先啟動舊版，網站顯示錯誤約 1–2 分鐘（§4 開頭）。
 - **找不到 SQL Migration**：左側選單沒有資料庫工作台的入口（§5 第 8 步）。
+- **匯入回 `outcome_unknown` 就回退**：平台剛好在更新，匯入沒有執行，庫是空的。照舊文件「不要重跑、找平台」先把網站切回 Supabase，
+  等平台回覆後再停機一次，多了約 7 分鐘停機。照 §5 第 6 步自己查，空的就直接再匯入。
+- **Data API 改成直連後回應不一樣**：數字變字串、時間格式不同、嵌入物件的鍵順序不同，只看程式看不出來，比對改寫前存下的回應才找到（§2 第 10 項）。
+- **SSL 設定停機前才補**：node-postgres 8.x 把 `sslmode=require` 當成要驗憑證。改寫時沒處理，停機前才想到，多部署一次（§2 第 10 項）。
