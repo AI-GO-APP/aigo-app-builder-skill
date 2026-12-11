@@ -319,6 +319,9 @@ def execute(ctx):
 > 提早被切是後者，**不是 manifest 沒生效**。閘道另有請求 8 MiB／回應 5 MiB／每分鐘 120 次上限
 > → `custom-app-dev-guide.md` §25.4。資料層 403 帶 `reason`／`rule_id` 是租戶資料存取規則擋的，改 code 無解 → dev-guide §27。
 
+> 不寫會回溯的正規表示式（分支要互斥），解析上傳檔、webhook 檔案、下載檔前先檢查大小。
+> 一次 `re` 呼叫卡住時逾時不會生效，整個 runner 要等平台重啟（數分鐘），當次呼叫失敗 → dev-guide §7 第 5、6 條。
+
 ### 前端呼叫 Action
 
 ```typescript
