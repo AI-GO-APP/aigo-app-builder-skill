@@ -437,7 +437,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 
     兩種情況在資料庫裡要改的一樣：不再用 `auth.uid()`，改用下面的 `public.app_uid()`。
     它和 `auth.uid()` 一樣讀 `request.jwt.claims`，所以可以先在 Supabase 上改。照下面改，Supabase 端的查詢結果不變
-    （2026-12-11 本機實測：只用 `auth.uid()` 的 policy、條件有 `OR` 的 policy、對象是 `anon` 的 policy）。
+    （2026-12-11 本機實測 SELECT：條件有 `OR` 的、沒有用 `auth.uid()` 的、對象是 `anon` 的 policy）。
     在 Supabase 上改完、部署好 App 的補建程式（見下），才做 §3 的試匯出：
 
     ```sql
@@ -447,19 +447,21 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
         nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'), '')::uuid $$;
     ```
 
-    - 對象是 `authenticated` 的 policy（不管條件有沒有用 `auth.uid()`）：對象改成 `public`，條件前面加 `public.app_uid() IS NOT NULL AND`，
-      原條件裡的 `auth.uid()` 換成 `public.app_uid()`。例如
-      `ALTER POLICY own_notes ON public.notes TO public USING (public.app_uid() IS NOT NULL AND (owner = public.app_uid())) WITH CHECK (public.app_uid() IS NOT NULL AND (owner = public.app_uid()));`
-    - 對象是 `anon` 的 policy：對象改成 `public`，條件前面加 `public.app_uid() IS NULL AND`。
-    - 對象同時有 `anon` 與 `authenticated`、或已經是 `public` 的：對象改成或維持 `public`，只把 `auth.uid()` 換掉。
-    - 前面那段一定要加。只改對象、不加的話，原本只給登入者的列在 Supabase 上會變成沒登入也讀得到。
+    - 對象是 `authenticated` 的 policy（不管條件有沒有用 `auth.uid()`）：對象改成 `public`，條件前面加登入判斷 `public.app_uid() IS NOT NULL AND`，
+      原條件裡的 `auth.uid()` 換成 `public.app_uid()`。有 `WITH CHECK` 的，`WITH CHECK` 也照樣改。例如
+      `ALTER POLICY own_notes ON public.notes TO public USING (public.app_uid() IS NOT NULL AND (owner = public.app_uid()));`
+    - 對象是 `anon` 的 policy：對象改成 `public`，條件前面加登入判斷 `public.app_uid() IS NULL AND`。
+    - 對象同時有 `anon` 與 `authenticated`、或已經是 `public` 的：對象改成或維持 `public`，不加登入判斷，只把 `auth.uid()` 換掉。
+    - `AS RESTRICTIVE` 的 policy（`pg_policies` 的 `permissive` 是 `RESTRICTIVE`）：上面的改法對它不成立，本文沒有測過，先停下來問平台。
+    - 登入判斷一定要加。只改對象、不加的話，原本只給登入者的列在 Supabase 上會變成沒登入也讀得到。
       例如 `auth.uid() = owner OR visibility = 'members'` 的後半，沒登入的人用 anon 金鑰就讀得到（2026-12-11 本機實測）。
     - 對象留著 `authenticated` 或 `anon` 的，App 在專屬資料庫上讀到 0 列，而且不會報錯：App 用的 `tenant_app` 不是這兩個角色的成員。
     - 預設值 `DEFAULT auth.uid()` 換成 `DEFAULT public.app_uid()`。
     - 指到 `auth.users` 的外鍵：拿掉。
     - `auth.users` 上建 profile 的 trigger：App 改成在使用者第一次請求時補建（`INSERT ... ON CONFLICT DO NOTHING`）。
-      profile 表要有讓使用者新增自己那一列的 policy（例如 `FOR INSERT ... WITH CHECK (public.app_uid() IS NOT NULL AND (id = public.app_uid()))`），
-      沒有的話 `tenant_app` 補建時會被 RLS 擋。補建程式上線後，才拆 trigger 與它的函式。
+      補建用不受 RLS 限制的連線執行：切換前是 App 現在連 Supabase、以表的擁有者或 secret 金鑰存取的那條，切換後是 `DIRECT_URL`（`tenant_owner`）。
+      不要為補建新增讓使用者寫自己 profile 的 INSERT policy：加在 Supabase 上，新註冊的人就能經 Data API 自己寫入 profile，例如自己填角色。
+      補建程式上線後，才拆 trigger 與它的函式。
     - 查 `auth` 表的 view、函式內文用 `auth.*` 的（第 4 項的查詢）：一起改掉。
     - policy 用 `auth.jwt()`、`auth.role()` 或 security definer 函式的：本文沒有測過，先停下來問平台。
 
@@ -507,7 +509,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
       ```
 
       `unmapped` 不是 0：CSV 少了人。`broken` 不是 0：漏了一個存使用者 id 的欄位。
-      兩種都表示這次的副本不能用：`docker rm -f dump-clean`，補好 CSV 或 SQL 後從 §3 第 1 項的第一行重跑。
+      兩種都表示這次的副本不能用：`docker rm -f dump-clean`，補好 CSV 或 SQL 後從清理指令的第 1 行（`docker run`）重跑。
 
 13. **Storage、排程與對外呼叫**：
     - **Storage**（`storage.objects` 有資料、程式用 `.storage`）：目標是改用平台 App 檔案（`/open/storage/*`，`hosted-apps.md` §5.2）。
@@ -927,7 +929,8 @@ App 名稱：
 - 刪除本機的封存檔、連線資訊檔、回退值檔，以及 §2 第 10 項存下的回應。這些都含機密或真實資料。
 - Supabase 專案保留一段觀察期（建議至少一週）再關。關之前把還在讀它的監看工具切走。
   Auth 或 Storage 暫留 Supabase 的（§2 第 12、13 項），專案要留到它們搬走，它們用的金鑰也不能撤銷。
-- Auth 暫留 Supabase 的：Supabase 上的舊 `public` 表仍然可以用 anon 金鑰加使用者的 Supabase 登入，經 Data API 讀寫。
+- 專案因 Auth 或 Storage 暫留而還開著的：Supabase 上的舊 `public` 表仍然可以用 anon 金鑰加 Supabase 的登入，經 Data API 讀寫。
+  改用 AI GO 登入後，已經離開租戶的人仍然能用舊密碼登入 Supabase。
   觀察期結束、確定不回退後，在 Supabase 上收回 `anon`、`authenticated` 對 `public` 的表與函式的授權。
   Storage 的 policy 還讀 `public` 表的，要先照 §2 第 13 項改掉，再收回。
 - 觀察期內不要對 Supabase 的 `public` 表寫入任何東西，否則兩邊資料分岔後無法回退。暫留的 Auth、Storage 自己的寫入是預期的。

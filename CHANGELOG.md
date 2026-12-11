@@ -4,7 +4,7 @@
 
 - `references/supabase-to-dedicated-db.md`：方向改成 Supabase 的功能都換成 AI GO 的功能，最後關掉 Supabase 專案。
   - §2 新增第 12 項 Supabase Auth：使用者都能成為租戶成員的改用 AI GO 登入；有不能成為成員的使用者時，Auth 暫留 Supabase 當過渡。
-    兩種都把 policy 改成對象 `public`、條件加上登入與否的判斷（不加會讓沒登入的人讀到資料），`auth.uid()` 換成 `public.app_uid()`；App 以 `tenant_app` 連線並在每個交易帶入使用者。
+    兩種都把 policy 改成對象 `public`、條件加上登入判斷（不加會讓沒登入的人讀到資料；`AS RESTRICTIVE` 的先問平台），`auth.uid()` 換成 `public.app_uid()`；App 以 `tenant_app` 連線並在每個交易帶入使用者。
     改用 AI GO 登入的，在本機副本把使用者 id 換成 AI GO 的，並檢查外鍵都對得上。
   - §2 新增第 13 項：Storage 目標是平台 App 檔案，搬移流程實測前暫留 Supabase；`pg_cron` 改由 Custom App 排程（先問平台）；`pg_net` 改由 App 發請求；Realtime、Edge Functions 仍不適用。
   - §2 第 3、4、10 項、§3 第 1 項、§6、§8 跟著改；第 4 項的 `auth` 引用造成匯入失敗改成 UAT 實測結果。
