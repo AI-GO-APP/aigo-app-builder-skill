@@ -437,7 +437,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 
     兩種情況在資料庫裡要改的一樣：不再用 `auth.uid()`，改用下面的 `public.app_uid()`。
     它和 `auth.uid()` 一樣讀 `request.jwt.claims`，所以可以先在 Supabase 上改。照下面改，Supabase 端的查詢結果不變
-    （2026-12-11 本機實測 SELECT：條件有 `OR` 的、沒有用 `auth.uid()` 的、對象是 `anon` 的 policy）。
+    （2026-12-11 本機實測 SELECT：條件有 `OR` 的、沒有用 `auth.uid()` 的、對象是 `anon` 的 policy。INSERT／UPDATE 的 `WITH CHECK` 沒有實測）。
     在 Supabase 上改完、部署好 App 的補建程式（見下），才做 §3 的試匯出：
 
     ```sql
@@ -447,12 +447,12 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
         nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'), '')::uuid $$;
     ```
 
+    - 改之前先查 `AS RESTRICTIVE` 的 policy（`pg_policies` 的 `permissive` 是 `RESTRICTIVE`）：有的話，下面的改法對它不成立，本文沒有測過，先停下來問平台。
     - 對象是 `authenticated` 的 policy（不管條件有沒有用 `auth.uid()`）：對象改成 `public`，條件前面加登入判斷 `public.app_uid() IS NOT NULL AND`，
       原條件裡的 `auth.uid()` 換成 `public.app_uid()`。有 `WITH CHECK` 的，`WITH CHECK` 也照樣改。例如
       `ALTER POLICY own_notes ON public.notes TO public USING (public.app_uid() IS NOT NULL AND (owner = public.app_uid()));`
     - 對象是 `anon` 的 policy：對象改成 `public`，條件前面加登入判斷 `public.app_uid() IS NULL AND`。
     - 對象同時有 `anon` 與 `authenticated`、或已經是 `public` 的：對象改成或維持 `public`，不加登入判斷，只把 `auth.uid()` 換掉。
-    - `AS RESTRICTIVE` 的 policy（`pg_policies` 的 `permissive` 是 `RESTRICTIVE`）：上面的改法對它不成立，本文沒有測過，先停下來問平台。
     - 登入判斷一定要加。只改對象、不加的話，原本只給登入者的列在 Supabase 上會變成沒登入也讀得到。
       例如 `auth.uid() = owner OR visibility = 'members'` 的後半，沒登入的人用 anon 金鑰就讀得到（2026-12-11 本機實測）。
     - 對象留著 `authenticated` 或 `anon` 的，App 在專屬資料庫上讀到 0 列，而且不會報錯：App 用的 `tenant_app` 不是這兩個角色的成員。
@@ -460,13 +460,15 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     - 指到 `auth.users` 的外鍵：拿掉。
     - `auth.users` 上建 profile 的 trigger：App 改成在使用者第一次請求時補建（`INSERT ... ON CONFLICT DO NOTHING`）。
       補建用不受 RLS 限制的連線執行：切換前是 App 現在連 Supabase、以表的擁有者或 secret 金鑰存取的那條，切換後是 `DIRECT_URL`（`tenant_owner`）。
+      App 沒有這種連線的，切換前 `auth.users` 的 trigger 仍會建 profile，補建程式跟切換的版本一起上線即可。
+      補建只寫入驗證過的使用者 id，不帶請求裡的其他值。補建用的連線算進 §2.1 `tenant_owner` 的連線總數。
       不要為補建新增讓使用者寫自己 profile 的 INSERT policy：加在 Supabase 上，新註冊的人就能經 Data API 自己寫入 profile，例如自己填角色。
       補建程式上線後，才拆 trigger 與它的函式。
     - 查 `auth` 表的 view、函式內文用 `auth.*` 的（第 4 項的查詢）：一起改掉。
     - policy 用 `auth.jwt()`、`auth.role()` 或 security definer 函式的：本文沒有測過，先停下來問平台。
 
     App 要改的：
-    - 使用者請求的查詢走 `DATABASE_URL`（`tenant_app`）。不要走 `DIRECT_URL`：它是 `tenant_owner`，RLS 對它不生效。
+    - 使用者請求的查詢走 `DATABASE_URL`（`tenant_app`）。不要走 `DIRECT_URL`：它是 `tenant_owner`，RLS 對它不生效。上面的 profile 補建除外。
     - 每個交易開頭帶入使用者：`SELECT set_config('request.jwt.claims', json_build_object('sub', $1)::text, true)`，`$1` 是使用者 id。
       第三個參數一定要是 `true`，只在這個交易有效。寫 `false` 時設定會留在連線上，同一條連線的下一個請求會看到上一個使用者的資料（本機實測）。
     - 用 `supabase-js` 帶使用者 session 呼叫 Data API 的（例如 `createServerClient`）：照第 10 項改寫成直連，每個查詢包在上面那種交易裡。
