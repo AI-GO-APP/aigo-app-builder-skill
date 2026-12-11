@@ -554,7 +554,7 @@ App 名稱：
    - 有全形符號、要自己改名的（§2 第 11 項種類結尾是 `?` 的），在第 7 行之後、第 8 行之前跑，例如：
      `docker exec dump-clean psql -U postgres -d clean -v ON_ERROR_STOP=1 -c 'ALTER POLICY "全形（讀）" ON public.notes RENAME TO 全形_讀;'`
    - 第 8 行只能剩種類結尾是 `?`、而且名稱都是字的列。有其他列表示還有名稱沒改到，不要往下做。
-     §2 第 11 項第二段已上線、平台確認不用處理的列也可以留著。
+     §2 第 11 項兩段都上線後，平台確認不用處理的列也可以留著。
      §2 第 11 項第一段已上線的，`policy?`、`trigger?`、`constraint?`、`rule?` 的列有全形符號也可以留著。
    - 第 7 行報 `already exists`：兩個舊名稱改完撞名（例如 `own notes` 和 `own-notes`）。刪掉容器從頭再跑，
      跑第 7 行之前先自己把其中一個改成別的名稱（例如 `ALTER POLICY "own-notes" ON public.notes RENAME TO own_notes_2;`）。
