@@ -1,3 +1,14 @@
+## 1.86.0
+
+### Supabase 整個退場：Auth 換 AI GO 登入，Storage、排程有去處
+
+- `references/supabase-to-dedicated-db.md`：方向改成 Supabase 的功能都換成 AI GO 的功能，最後關掉 Supabase 專案。
+  - §2 新增第 12 項 Supabase Auth：使用者都能成為租戶成員的改用 AI GO 登入；有不能成為成員的使用者時，Auth 暫留 Supabase 當過渡。
+    兩種都把 `auth.uid()` 改成 `public.app_uid()`、App 以 `tenant_app` 連線並在每個交易帶入使用者；改用 AI GO 登入的在本機副本把使用者 id 換成 AI GO 的。
+  - §2 新增第 13 項：Storage 目標是平台 App 檔案，搬移流程實測前暫留 Supabase；`pg_cron` 改由 Custom App 排程（先問平台）；`pg_net` 改由 App 發請求；Realtime、Edge Functions 仍不適用。
+  - §2 第 3、4、10 項、§3 第 1 項、§6、§8 跟著改；第 4 項的 `auth` 引用造成匯入失敗改成 UAT 實測結果。
+- `dev-rules.md` 規則 32、34，`member-admin.md` §7.1，`migration-workflow.md` §2.0、§2.4.5，`hosted-migration-runbook.md`：維持 Supabase Auth 不再是正當的終點，只當過渡。
+
 ## 1.85.1
 
 ### 專屬資料庫搬遷：名稱帶空白或標點的物件會讓匯入回 `toc_unparseable`
