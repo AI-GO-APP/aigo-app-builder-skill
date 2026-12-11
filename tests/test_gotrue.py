@@ -10,6 +10,8 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import jwt
@@ -25,8 +27,11 @@ ID_C = '33333333-3333-4333-8333-333333333333'
 class FakeGoTrue:
     """Records POST /admin/users bodies; GET /admin/users lists `existing` emails."""
 
-    def __init__(self, existing=(), race_exists=()):
+    def __init__(self, existing=(), race_exists=(), echo_hash_in_error_code=False, drop_post_after=None):
         self.existing = list(existing)
+        self.echo = echo_hash_in_error_code
+        self.drop_post_after = drop_post_after
+        self.pages = []
         self.race_exists = set(race_exists)
         self.posts = []
         self.auth_headers = []
@@ -46,9 +51,14 @@ class FakeGoTrue:
 
             def do_GET(self):
                 fake.auth_headers.append(self.headers.get('Authorization'))
-                if self.path.startswith('/admin/users'):
+                parts = urlsplit(self.path)
+                if parts.path == '/admin/users':
+                    q = parse_qs(parts.query)
+                    page, per_page = int(q['page'][0]), int(q['per_page'][0])
+                    fake.pages.append(page)
+                    chunk = fake.existing[(page - 1) * per_page:page * per_page]
                     self._send(200, {'aud': 'authenticated',
-                                     'users': [{'id': 'x', 'email': e} for e in fake.existing]})
+                                     'users': [{'id': 'x', 'email': e} for e in chunk]})
                 else:
                     self._send(404, {})
 
@@ -56,7 +66,13 @@ class FakeGoTrue:
                 fake.auth_headers.append(self.headers.get('Authorization'))
                 body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 fake.posts.append(body)
-                if body['email'] in fake.race_exists:
+                if fake.drop_post_after is not None and len(fake.posts) > fake.drop_post_after:
+                    self.close_connection = True
+                    self.connection.shutdown(2)
+                    return
+                if fake.echo:
+                    self._send(500, {'code': 500, 'error_code': body.get('password_hash', ''), 'msg': 'x'})
+                elif body['email'] in fake.race_exists:
                     self._send(422, {'code': 422, 'error_code': 'email_exists', 'msg': body['email']})
                 else:
                     self._send(200, {'id': body['id'], 'email': body['email']})
@@ -159,10 +175,35 @@ class GoTrueTest(unittest.TestCase):
         for secret in (HASH_A, HASH_B, '$2a$', token, jwk['d'], 'example.com'):
             self.assertNotIn(secret, output)
 
+    def test_server_echoed_error_code_is_not_printed(self):
+        fake = FakeGoTrue(echo_hash_in_error_code=True)
+        self.addCleanup(fake.close)
+        code, output = self.run_import(fake, rows()[:2])
+        self.assertEqual(code, 1)
+        self.assertIn('建立 0、跳過 0、失敗 2', output)
+        self.assertNotIn('$2a$', output)
+
+    def test_transport_error_still_prints_counts(self):
+        fake = FakeGoTrue(drop_post_after=1)
+        self.addCleanup(fake.close)
+        code, output = self.run_import(fake, rows())
+        self.assertEqual(code, 1)
+        self.assertIn('中斷', output)
+        self.assertIn('建立 1、跳過 0、失敗 1', output)
+
+    def test_existing_emails_are_paged(self):
+        fake = FakeGoTrue(existing=['a@example.com', 'x@example.com', 'b@example.com'])
+        self.addCleanup(fake.close)
+        with patch.object(g, 'ADMIN_PAGE_SIZE', 2):
+            code, output = self.run_import(fake, rows())
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.pages, [1, 2])
+        self.assertIn('建立 1、跳過 2、失敗 0', output)
+
     def test_import_reads_csv_export(self):
         fake = FakeGoTrue()
         self.addCleanup(fake.close)
-        csv_text = ('id,email,encrypted_password,email_confirmed_at,raw_user_meta_data\n'
+        csv_text = ('\ufeffid,email,encrypted_password,email_confirmed_at,raw_user_meta_data\n'
                     f'{ID_A},a@example.com,{HASH_A},2026-01-01 00:00:00+00,"{{""name"": ""A""}}"\n'
                     f'{ID_C},c@example.com,,,\n')
         code, output = self.run_import(fake, csv_text, suffix='.csv')

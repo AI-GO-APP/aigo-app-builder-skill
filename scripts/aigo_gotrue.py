@@ -34,6 +34,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -46,6 +47,7 @@ from aigo_secrets import SecretFileError, read_secret_file  # noqa: E402
 TOKEN_TTL_SECONDS = 300
 ADMIN_PAGE_SIZE = 1000
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+_ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")
 
 
 # ---------- keygen ----------
@@ -70,7 +72,8 @@ def keygen(out: str | os.PathLike) -> str:
     except FileExistsError:
         raise SecretFileError(f"檔案已存在，不覆寫：{out}") from None
     try:
-        os.fchmod(fd, 0o600)  # umask 不影響結果
+        if hasattr(os, "fchmod"):  # umask 不影響結果；Windows 3.12 以前沒有 fchmod
+            os.fchmod(fd, 0o600)
         os.write(fd, data)
     finally:
         os.close(fd)
@@ -109,10 +112,10 @@ def service_role_token(jwk: dict, now: int | None = None) -> str:
 def read_users(path: str | os.PathLike) -> list[dict]:
     p = Path(path)
     if p.suffix.lower() == ".csv":
-        with p.open(newline="", encoding="utf-8") as f:
+        with p.open(newline="", encoding="utf-8-sig") as f:
             rows = list(csv.DictReader(f))
     elif p.suffix.lower() == ".json":
-        rows = json.loads(p.read_text(encoding="utf-8"))
+        rows = json.loads(p.read_text(encoding="utf-8-sig"))
         if not isinstance(rows, list):
             raise ValueError("JSON 匯出檔要是物件陣列")
     else:
@@ -157,8 +160,9 @@ def _error_code(resp) -> str:
         return ""
     if not isinstance(data, dict):
         return ""
-    code = data.get("error_code") or data.get("code") or ""
-    return code if isinstance(code, str) else ""
+    code = data.get("error_code") or ""
+    # 只印 GoTrue 的固定代碼形狀；伺服器回其他字串（可能回顯請求內容）一律不印
+    return code if isinstance(code, str) and _ERROR_CODE.fullmatch(code) else ""
 
 
 def list_existing_emails(client, base: str) -> set[str]:
@@ -212,7 +216,8 @@ def import_users(gotrue_url: str, jwk: dict, rows: list[dict], out=None) -> dict
                     counts["failed"] += 1
                     print(f"失敗：第 {n} 筆，HTTP {resp.status_code} {_error_code(resp)}".rstrip(), file=out)
     except httpx.HTTPError:
-        raise RuntimeError("連不上 GoTrue；未顯示底層內容") from None
+        print("中斷：連不上 GoTrue，未顯示底層內容；已建立的使用者重跑時會跳過", file=out)
+        counts["failed"] += 1
     print(f"建立 {counts['created']}、跳過 {counts['skipped']}、失敗 {counts['failed']}", file=out)
     return counts
 
