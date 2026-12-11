@@ -1017,8 +1017,9 @@ Custom App、ERP 模組或其他平台功能要讀的資料仍放平台表。
    - 回應標頭 `Content-Type: text/event-stream`、`Cache-Control: no-cache`。
    - 連上後先送一行 `retry: 1000`，之後每 15–30 秒送一行心跳（例如 `: ping`）。心跳間隔沒有實測，取常見值。
    - 瀏覽器自動重連只在重連的回應是 200 加 `text/event-stream` 時才會繼續。冷啟動時回 504、登入過期回 401 或轉到登入頁時，
-     `EventSource` 會停住不再重連（`readyState` 變成 `CLOSED`）。前端在 `error` 事件裡看到 `CLOSED` 時，等幾秒自己重建 `EventSource`；
-     登入過期的，請使用者重新登入。這段沒有實測。
+     `EventSource` 會停住不再重連（`readyState` 變成 `CLOSED`）。`error` 事件看不到狀態碼。
+     前端看到 `CLOSED` 時，先對 App 發一次一般的 `fetch`：回 401 且 `code` 是 `hosted_app_auth_required` 的，照 §6 `window.location.reload()`；
+     其他情況等幾秒重建 `EventSource`。重建的 `EventSource` 不會帶 `Last-Event-ID`，連上後一律重抓一次畫面上的資料（第 4 點）。這段沒有實測。
 2. **資料變更送通知。** 每張要即時更新的表建一個 trigger，呼叫 `pg_notify`。下面的 SQL 可以重複執行（2026-12-11 本機 PostgreSQL 17 實測：
    非擁有者角色的新增、修改、刪除都送出通知，刪除時帶的是被刪那列的 id）：
 
@@ -1035,6 +1036,7 @@ Custom App、ERP 模組或其他平台功能要讀的資料仍放平台表。
    ```
 
    - 例子裡的表是 `public.notes`、主鍵欄位是 `id`；換成自己的表與主鍵欄位。每張表各建一個 trigger，函式共用。
+   - row trigger 不會因 `TRUNCATE` 觸發，`TRUNCATE` 不會送通知。改主鍵的 `UPDATE` 只送新的主鍵。
    - 頻道名稱一律小寫。`LISTEN App_Changes` 會被轉成小寫，`pg_notify('App_Changes', …)` 不會，兩邊對不上就收不到（同一次實測）。
    - payload 只放表名、操作與主鍵。`pg_notify` 的 payload 要小於 8000 bytes。
    - 用 `tenant_owner` 執行：Dashboard 的 SQL Migration，或 App 啟動時以 `DIRECT_URL` 在 `pg_advisory_xact_lock` 下執行（§7.2）。
@@ -1050,11 +1052,15 @@ Custom App、ERP 模組或其他平台功能要讀的資料仍放平台表。
 4. **補漏掉的事件，一定要做。** 每次斷線都可能掉事件。
    - 預設做法：瀏覽器在 `EventSource` 的 `open` 事件（重連成功也會觸發）重抓一次畫面上的資料。
    - 要只補缺的事件：trigger 同時把事件寫進一張有遞增 id 的表，SSE 每則事件帶 `id:`；瀏覽器重連時自動帶 `Last-Event-ID` 標頭，伺服器從表裡補送。
-     遞增 id 是寫入時給的，不是 commit 時，同時有多筆寫入時，比 `Last-Event-ID` 小的事件可能晚到（§7.3「`seq`／serial 會跳號」）。
-     所以要先開始轉送即時事件、再查表，往回多補一段，前端依 id 去重。這張表要定期清，Hosted 沒有時鐘，用平台排程（§2.1）。這個做法沒有實測。
+     遞增 id 是寫入時給的，不是 commit 時。同時有多筆寫入時，比 `Last-Event-ID` 小的事件可能晚到（§7.3「`seq`／serial 會跳號」）。
+     所以伺服器要先開始轉送即時事件，再查表補送。查表要從 `Last-Event-ID` 往回多補一段，範圍至少涵蓋最長的寫入交易時間。
+     前端依 id 去重。
+     這張表要定期清。Hosted 沒有時鐘，清理用平台排程（§2.1）。
+     這個做法沒有實測。
 5. **權限。** 通知會送到每個實例的每條連線，不分使用者。
    - 所有登入的人看得到同一張表的所有列時：SSE 送表名、操作與主鍵，前端再用 App 一般的 API 讀。
    - 各人看得到的列不一樣時：SSE 只送表名，不送主鍵，前端收到後重抓那張表的資料。API 照使用者的權限查。
+   - 一次寫入很多列時，每列各送一則通知。前端收到後等一小段時間（例如 0.5 秒）再重抓，同一段時間內的通知只重抓一次。
 6. **斷線當常態。** 300 秒與重新部署都會斷（實測）。介面不要把重連顯示成錯誤。要不要常駐照 §3.0 判斷。
 
 ## 8. 日誌與除錯
