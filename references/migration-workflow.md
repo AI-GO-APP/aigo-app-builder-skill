@@ -109,8 +109,9 @@
 >
 > **資料層是待決事項，計畫裡不要先承諾任何一條路**：這一型的資料層需要 BaaS 的 RLS（以 Auth 發的 JWT 判斷權限）、
 > SQL function、DB 內排程與瀏覽器直連的 Data API。專屬資料庫的搬遷流程（`supabase-to-dedicated-db.md`）
-> 只處理以連線字串直連、只用 `public` schema 的 App，**用到 Auth、Storage、Realtime、Edge Functions，
-> 或以 `supabase-js`／REST 讀寫的不適用**；平台表也接不住這些機制 ⇒ 規則 32 的兩個落點都**不涵蓋**這一型。
+> 只處理以連線字串直連（或後端用 secret 金鑰呼叫 Data API、可以先改成直連的）、只用 `public` schema 的 App，
+> **用到 Auth、Storage、Realtime、Edge Functions，或在瀏覽器端以 `supabase-js`／REST 讀寫的不適用**；
+> 平台表也接不住這些機制 ⇒ 規則 32 的兩個落點都**不涵蓋**這一型。
 > builder 的動作是**把這個落差連同證據當成平台／PO 的決議事項提出來**，不是自己選一條、也不是改規則 32。
 > 待決的是**資料層**（RLS、SQL function、DB 內排程、瀏覽器直連）。**登入本身**維持原本的 BaaS Auth 是正當選項
 > （§2.4.5、`member-admin.md` §7.1），不必等這個決議。
