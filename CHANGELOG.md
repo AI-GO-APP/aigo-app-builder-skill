@@ -1,3 +1,16 @@
+## 1.84.6
+
+### Action 寫法：不寫會回溯的正規表示式、解析外部輸入前先檢查大小
+
+來源：2026-12-03 prod 事件。一支 action 的正規表示式在 15 MB 的 PDF 上指數回溯，runner 19 分鐘沒有回應，該則 webhook 重投 5 次後進 DLQ。平台已加 liveness 探針（AI-GO PR 2875），卡住的 runner 約 2 分 20 秒到 5 分鐘後重啟，但當次呼叫仍會失敗，所以寫法要避開。
+
+- `references/custom-app-dev-guide.md` §7：
+  - 「逾時後停不下來」那段補上單一 C 呼叫（例：回溯的 `re.findall`）的情況：runner 的逾時與自行結束都不會執行，要等 liveness 探針重啟
+  - 「寫 action 時照做」從 4 條改成 6 條：第 5 條不寫會回溯的正規表示式（附事件中的寫法與互斥分支的改法），第 6 條解析上傳檔、webhook 檔案、下載檔之前先檢查大小
+  - 對齊 AI-GO `docs/integrations/custom-app-agent.md` §8.5「長時間阻塞呼叫」app 作者第 6、7 條
+- `references/troubleshooting.md`：加一列症狀「action 沒回 `timeout`，同一個 app 好幾分鐘都沒回應；webhook 一再重投、最後進 DLQ」，指向 dev-guide §7 第 5、6 條
+- `SKILL.md`（Server-Side Action 撰寫，共用規則區）：加兩行摘要，指向 dev-guide §7 第 5、6 條
+
 ## 1.84.5
 
 ### 專屬資料庫搬遷：補上第三次模擬找到的缺口；`aigo hosted deploy` 不會建立新 App
