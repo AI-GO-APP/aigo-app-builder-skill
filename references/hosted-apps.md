@@ -845,9 +845,10 @@ Custom App 介面 ＋ Hosted App 承接常駐進程／自選框架時，呼叫�
   import http from 'node:http';
   const PORT = Number(process.env.PORT);
 
-  export function platformUserId(req) {
+  // name 用小寫，例如 'x-aigo-user-id'
+  export function platformHeader(req, name) {
     if (req.socket.localPort !== PORT) return null;
-    return req.headers['x-aigo-user-id'] ?? null;
+    return req.headers[name] ?? null;
   }
 
   http.createServer(app).listen(PORT, '0.0.0.0');
@@ -856,6 +857,8 @@ Custom App 介面 ＋ Hosted App 承接常駐進程／自選框架時，呼叫�
 
   只給其他 App 用的路由較少時，18080 改掛一個只有這些路由、完全不讀 `X-Aigo-*` 的 handler 更單純。
   框架自己只開一個 listener 時（例如 `next start`），改用自訂 server 進入點，仍是同一個行程（§2 單一前台行程）。
+  Next.js 的 route handler 與 server component 拿不到 socket，不能用這支函式。所以 Next.js 的 18080
+  不掛 Next 的 handler，改掛只有互連路由、不讀 `X-Aigo-*` 的獨立 handler。
 - **代使用者呼叫**：呼叫端把使用者 id 放在 body 或不以 `X-Aigo-` 開頭的標頭。接收端把它當成呼叫端 App
   的說法，不是驗過的身分。18080 上沒有平台給的呼叫端身分，同租戶任何 App 都連得到。要限定呼叫端，
   兩邊在環境變數（§4）放同一把密鑰，請求帶上、接收端比對。

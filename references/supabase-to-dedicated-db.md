@@ -476,7 +476,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     - 每個交易開頭帶入使用者：`SELECT set_config('request.jwt.claims', json_build_object('sub', $1)::text, true)`，`$1` 是使用者 id。
       第三個參數一定要是 `true`，只在這個交易有效。寫 `false` 時設定會留在連線上，同一條連線的下一個請求會看到上一個使用者的資料（本機實測）。
     - 用 `supabase-js` 帶使用者 session 呼叫 Data API 的（例如 `createServerClient`）：照第 10 項改寫成直連，每個查詢包在上面那種交易裡。
-    - 改用 AI GO 登入的：使用者 id 讀 `X-Aigo-User-Id` 標頭（`member-admin.md` §6），App 不用自己驗 token只認從 `$PORT` 進來的請求，同租戶互連的 18080 上不認（`hosted-apps.md` §6.1）。
+    - 改用 AI GO 登入的：使用者 id 讀 `X-Aigo-User-Id` 標頭（`member-admin.md` §6），App 不用自己驗 token。只認從 `$PORT` 進來的請求，同租戶互連的 18080 上不認（`hosted-apps.md` §6.1）。
       不要把這個標頭當成同一租戶各 App 之間的信任邊界。
     - Auth 暫留 Supabase 的：App 在伺服器端用 Supabase 專案的 JWKS 公鑰驗證 Supabase 簽發的 token，驗過才把 `sub` 帶入。
       不要直接相信瀏覽器傳來的使用者 id。用舊版 JWT secret 簽 token 的專案，本文沒有測過。
