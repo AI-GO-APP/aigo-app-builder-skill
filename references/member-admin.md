@@ -263,6 +263,8 @@ Deploy Token 只認 `/hosted-apps*`、Custom App 的 service token 掛在無角�
 - auth-proxy 先剝掉 client 自帶的 `X-Aigo-*`／`X-User-*`／`X-Tenant-*`，再從驗過的 session 注入
   `X-Aigo-User-Id`／`X-Aigo-Tenant-Id`／`X-Aigo-App-Id`／`X-Aigo-Population`（固定 `internal`）。
   容器看到的值只可能來自平台，**可以當身分用**；平台 cookie 仍被剝，別拿 cookie 認人
+- 只認 8080 上的標頭。同租戶 App 互連用的 18080 上的 `X-Aigo-*` 是對方 App 自己寫的，不可據以認人
+  （`hosted-apps.md` §6.1）
 - email／角色／權限：`GET /api/v1/open/members/{user_id}/context`，`Authorization: Bearer $AIGO_API_TOKEN`
   → `{user_id, email, role_ids, role_names, permissions}`，即時計算。不在這支 app 受眾內的人
   （非 active、別租戶、不在 `access_role_ids` 放行角色內）一律 **404「成員不存在」**
