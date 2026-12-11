@@ -350,6 +350,40 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 
       切換時，§5 第 10 步把 `SUPABASE_DB_URL`、`SUPABASE_URL` 和金鑰變數一起刪掉。
 
+11. **名稱帶空白、標點或以數字開頭的物件**：平台匯入前會先讀封存檔的目錄，目錄裡的名稱不加引號。
+    名稱帶空白或標點（`_`、`$` 除外，全形標點也算）或以數字開頭，整筆匯入就回 `toc_unparseable`。
+    Supabase Dashboard 的 policy 範本就會產生這種名稱，例如 `Enable read access for all users`。
+    英文大小寫混用和中文名稱沒有問題。平台在修這個問題（2026-12-11）；正式環境確認上線前照下面做，
+    要確認時問平台：「專屬資料庫匯入是否已接受名稱帶空白或標點的物件」。
+
+    先把下面的查詢存成 `$HOME/db-cutover/odd-names.sql`（§3 第 1 項還要用），對 Supabase 跑一次：
+
+    ```sql
+    WITH names(kind, obj, name) AS (
+      SELECT CASE c.relkind WHEN 'i' THEN 'index' WHEN 'I' THEN 'index' ELSE 'relation' END, c.oid::regclass::text, c.relname::text
+        FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace
+      UNION ALL SELECT 'policy', polrelid::regclass::text, polname::text FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relnamespace = 'public'::regnamespace
+      UNION ALL SELECT 'trigger', tgrelid::regclass::text, tgname::text FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal
+      UNION ALL SELECT 'constraint', conrelid::regclass::text, conname::text FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conrelid <> 0
+      UNION ALL SELECT 'rule', ev_class::regclass::text, rulename::text FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE c.relnamespace = 'public'::regnamespace AND rulename <> '_RETURN'
+      UNION ALL SELECT 'statistics', stxname::text, stxname::text FROM pg_statistic_ext WHERE stxnamespace = 'public'::regnamespace
+      UNION ALL SELECT 'function', p.oid::regprocedure::text, proname::text FROM pg_proc p WHERE pronamespace = 'public'::regnamespace
+      UNION ALL SELECT 'type', t.oid::regtype::text, typname::text FROM pg_type t WHERE typnamespace = 'public'::regnamespace AND typtype IN ('e', 'd', 'r', 'm')
+      UNION ALL SELECT 'serial column', a.attrelid::regclass::text, a.attname::text FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum JOIN pg_class c ON c.oid = d.adrelid
+        WHERE c.relnamespace = 'public'::regnamespace AND pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%'
+    )
+    SELECT kind, obj, name FROM names
+    WHERE name ~ '^[0-9$]' OR name ~ '[\x20-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]'
+    ORDER BY 1, 2, 3;
+    ```
+
+    - 0 列：不用處理。名稱帶全形標點的，這個查詢列不出來；盤點時看到這種名稱，照下面兩點處理。
+    - 只有 `policy`、`trigger`、`constraint`、`index`、`statistics`、`rule`：§3 第 1 項清理時在本機副本改名，不動 Supabase。
+      先在 App 程式裡搜尋每個舊名稱（例如用約束名稱判斷是哪種錯誤），有用到的要連程式一起改。
+      寫在 `CREATE TABLE` 裡的 CHECK 約束也會列出來，它其實不影響匯入，跟著改名也沒關係。
+    - 有 `relation`（表、view、sequence）、`function`、`type` 或 `serial column`：App 用名稱找這些物件，
+      改名就要連程式一起改，本文沒有實測這條路。停下來問平台上面那句話，平台確認上線前不要切換。
+
 盤點結果有任何一項不確定，先停下來問，不要帶著進切換。
 
 ### 2.1 規格夠不夠：算好再請平台調整
@@ -413,7 +447,32 @@ App 名稱：
 
    **例外**：§2 第 9 項要求加 `--no-privileges` 或 `--no-comments` 的，試跑與正式匯出都加在 `pg_dump` 後面（例如 `pg_dump -Fc -n public --no-privileges ...`）。
 
-   **§2 第 8 項查到 `pg_attver` 的，要先清理**：在本機 PostgreSQL 17 還原一次、拿掉 `pg_attver`，再重新匯出。不碰 Supabase。
+   **§2 第 8 項查到 `pg_attver`，或第 11 項要改名的，要先清理**：在本機 PostgreSQL 17 還原一次、拿掉 `pg_attver`、改名，再重新匯出。不碰 Supabase。
+   要改名的，先把下面的查詢存成 `$HOME/db-cutover/rename-gen.sql`，它會產生改名的 SQL：
+
+   ```sql
+   WITH n AS (
+     SELECT 'policy' AS kind, format('ALTER POLICY %I ON %s RENAME TO ', polname, polrelid::regclass) AS stmt, polname::text AS name
+       FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relnamespace = 'public'::regnamespace
+     UNION ALL SELECT 'trigger', format('ALTER TRIGGER %I ON %s RENAME TO ', tgname, tgrelid::regclass), tgname::text
+       FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal
+     UNION ALL SELECT 'constraint', format('ALTER TABLE %s RENAME CONSTRAINT %I TO ', conrelid::regclass, conname), conname::text
+       FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conrelid <> 0
+     UNION ALL SELECT 'index', format('ALTER INDEX %s RENAME TO ', c.oid::regclass), c.relname::text
+       FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('i', 'I')
+         AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = c.oid AND k.contype IN ('p', 'u', 'x'))
+     UNION ALL SELECT 'statistics', format('ALTER STATISTICS public.%I RENAME TO ', stxname), stxname::text
+       FROM pg_statistic_ext WHERE stxnamespace = 'public'::regnamespace
+     UNION ALL SELECT 'rule', format('ALTER RULE %I ON %s RENAME TO ', rulename, ev_class::regclass), rulename::text
+       FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE c.relnamespace = 'public'::regnamespace AND rulename <> '_RETURN'
+   )
+   SELECT stmt || quote_ident(regexp_replace(CASE WHEN name ~ '^[0-9$]' THEN 'x_' || name ELSE name END,
+                                             '[\x20-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]', '_', 'g')) || ';'
+   FROM n
+   WHERE name ~ '^[0-9$]' OR name ~ '[\x20-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7e]'
+   ORDER BY 1;
+   ```
+
    `CREATE EXTENSION` 那行換成 §2 第 2 項查到 `public` 用到的 extension（名稱有 `-` 的加雙引號，寫在 `-c "..."` 裡是 `\"uuid-ossp\"`）：
 
    ```bash
@@ -423,6 +482,8 @@ App 名稱：
    docker exec dump-clean bash -o pipefail -c "pg_restore -f - /work/trial.dump | sed -E '/^ALTER TABLE ONLY .* ALTER COLUMN .* SET \(/{ /SET \(pg_attver=[0-9]+\);\$/d; s/, pg_attver=[0-9]+//g; s/pg_attver=[0-9]+, //g; }' > /tmp/clean.sql && { grep -c -E '^ALTER TABLE ONLY .* ALTER COLUMN .*pg_attver' /tmp/clean.sql || true; }"
    docker exec dump-clean psql -U postgres -d clean -v ON_ERROR_STOP=1 -1 -q -f /tmp/clean.sql
    docker exec dump-clean psql -U postgres -d clean -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA public TO PUBLIC;"
+   docker exec dump-clean bash -o pipefail -c "psql -U postgres -d clean -X -At -v ON_ERROR_STOP=1 -f /work/rename-gen.sql > /tmp/rename.sql && psql -U postgres -d clean -X -q -v ON_ERROR_STOP=1 -1 -f /tmp/rename.sql && wc -l < /tmp/rename.sql"
+   docker exec dump-clean psql -U postgres -d clean -X -At -f /work/odd-names.sql
    docker exec dump-clean pg_dump -U postgres -Fc -n public -d clean -f /work/trial-clean.dump
    docker rm -f dump-clean
    ```
@@ -431,6 +492,9 @@ App 名稱：
    - 第 4 行必須印出 0。報錯、沒印數字或不是 0，都不要往下做：不是 0 表示還有沒拿掉的 `pg_attver` 寫法。
      它只改 `ALTER TABLE ... ALTER COLUMN ... SET (...)` 這種行，表資料不會動；同一個欄位的其他選項（例如 `n_distinct`）會保留。
    - 第 6 行讓重新匯出的檔案不帶「撤掉所有角色對 `public` 的使用權」這一筆；少了它，平台匯入後 `public` 只剩明確授權的角色能用。
+   - 第 7、8 行只在 §2 第 11 項要改名時跑。第 7 行印出改了幾個名稱；第 8 行必須沒有輸出，有輸出表示還有名稱沒改到，不要往下做。
+     第 7 行報 `already exists`：兩個舊名稱改完撞名（例如 `own notes` 和 `own-notes`）。刪掉容器從頭再跑，
+     跑第 7 行之前先自己把其中一個改成別的名稱（例如 `ALTER POLICY "own-notes" ON public.notes RENAME TO own_notes_2;`）。
    - 第 5 行報 `role "<名稱>" does not exist`：封存檔裡的授權用到其他 Supabase 角色。在第 2 行補一個 `CREATE ROLE <名稱> NOLOGIN;`，刪掉容器從頭再跑。
    - 之後的檢查、還原演練與匯入都用清理後的檔案。正式匯出時同樣要做一次（§5 第 5 步），所以清理的時間要算進停機時間（第 4 項）。
    - 容器裡是真實資料，做完一定要 `docker rm -f`。
@@ -543,7 +607,7 @@ App 名稱：
 
    - 不加 `--yes` 時 CLI 會問「確定匯入？[y/N]」。在 Claude Code 對話框用 `!` 執行的指令答不了這個問題，CLI 會當成取消，什麼都沒匯入。
      agent 請使用者執行時，給加了 `--yes` 的那一行。
-   - 回 `toc_unparseable`：多半是 §2 第 9 項的函式或程序。整筆回滾、庫仍是空的；照第 9 項加參數重新匯出再匯入，App 繼續維持停止。
+   - 回 `toc_unparseable`：多半是 §2 第 9 項的函式或程序，或第 11 項名稱帶空白、標點的物件。整筆回滾、庫仍是空的；照該項處理後重新匯出再匯入，App 繼續維持停止。
    - 記下 operation id。用 `aigo db status --operation <id>` 看進度，等到 `succeeded`。
    - 失敗：整筆回滾，庫仍是空的。讀失敗原因，修正後可重跑；決定不做就直接跳到「回退」。
    - 回 `outcome_unknown`：平台不知道匯入有沒有寫進去（例如平台元件剛好在更新，建立匯入工作時連線中斷）。
@@ -711,6 +775,7 @@ App 名稱：
 - **CLI session 過期**：匯入跑到一半 session 過期不影響匯入本身；之後的指令自動續期失敗時要重新登入。
 - **欄位帶 `pg_attver`**：Supabase 匯出的檔案在標準 PostgreSQL 17 還原失敗，要先清理（§2 第 8 項、§3 第 1 項）。
 - **匯入回 `toc_unparseable`**：Supabase 的 RPC 函式帶參數名，又有 Supabase 預設的授權。修正上線前要加 `--no-privileges`（§2 第 9 項）。
+- **policy 名稱帶空白也會 `toc_unparseable`**：Supabase Dashboard 的 policy 範本名稱帶空白，整筆匯入被拒。在本機副本改名再匯出（§2 第 11 項、§3 第 1 項）。
 - **匯入時答不了 y/N**：在對話框用 `!` 跑 `aigo db import`，確認問題被當成取消。加 `--yes`（§5 第 6 步）。
 - **停止後才要部署**：開機授權的程式在停機後才寫，部署被拒（`hosted_app_stopped`），只好先啟動舊版，網站顯示錯誤約 1–2 分鐘（§4 開頭）。
 - **找不到 SQL Migration**：左側選單沒有資料庫工作台的入口（§5 第 8 步）。
