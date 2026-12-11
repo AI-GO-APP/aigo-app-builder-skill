@@ -110,8 +110,8 @@
 > **資料層要逐項看，計畫裡不要先承諾任何一條路**：這一型的資料層靠 BaaS 的 RLS（以 Auth 發的 JWT 判斷權限）、
 > SQL function、DB 內排程與瀏覽器直連的 Data API。方向已定：Supabase 整個退場（`dev-rules.md` 規則 32）。
 > 專屬資料庫的搬遷流程（`supabase-to-dedicated-db.md`）接得住的：以連線字串直連、後端用 secret 金鑰呼叫 Data API（先改成直連）、
-> 只用 `public` schema 的 App；用 `auth.uid()` 的 RLS 改寫、登入換成 AI GO 登入（§2 第 12 項）；Storage 暫留 Supabase 當過渡（§2 第 13 項）。
-> **接不住的**：在瀏覽器端以 `supabase-js`／REST 讀寫、Realtime、Edge Functions、DB 內排程（§2 第 13 項）。
+> 只用 `public` schema 的 App；用 `auth.uid()` 的 RLS 改寫、登入換成 AI GO 登入（§2 第 12 項）；Storage 暫留 Supabase 當過渡（§2 第 13 項）；Realtime 改成 App 的 SSE 加 `LISTEN/NOTIFY`（`hosted-apps.md` §7.4）。
+> **接不住的**：在瀏覽器端以 `supabase-js`／REST 讀寫、Edge Functions、DB 內排程（§2 第 13 項）。
 > 平台表也接不住這些機制 ⇒ 有這幾種的，規則 32 的兩個落點都**不涵蓋**。
 > builder 的動作是**把這個落差連同證據當成平台／PO 的決議事項提出來**，不是自己選一條、也不是改規則 32。
 > 登入不必等這個決議：照 §2.4.5。

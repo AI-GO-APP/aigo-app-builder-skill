@@ -1,3 +1,14 @@
+## 1.87.0
+
+### Hosted App 的即時更新：SSE 加 `LISTEN/NOTIFY`，取代 Supabase Realtime
+
+- `references/hosted-apps.md` 新增 §7.4：伺服器用 SSE 推給瀏覽器，資料變更由 trigger 呼叫 `pg_notify`，每個實例一條 `tenant_app` 連線 `LISTEN`；
+  斷線時 App 自己補漏掉的事件；通知不分使用者，送給前端前要照使用者權限。只適用綁了專屬資料庫的 App。
+  依據是 2026-12-11 UAT 實測：SSE、WebSocket、一般請求都在 300 秒斷，SSE 原生重連約 1.1 秒，兩個實例都收得到通知。
+- §2 的 300 秒規則、§3.0 的常駐問題補上實測與 §7.4 的指引。
+- `supabase-to-dedicated-db.md`：Realtime 不再是「不適用」，改照 §2 第 13 項導到 `hosted-apps.md` §7.4；Presence、Edge Functions 仍先問平台。
+- `migration-workflow.md` §2.0、`troubleshooting.md`、`SKILL.md` 的索引跟著改。
+
 ## 1.86.0
 
 ### Supabase 整個退場：Auth 換 AI GO 登入，Storage、排程有去處
