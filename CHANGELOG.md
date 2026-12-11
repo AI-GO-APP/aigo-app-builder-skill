@@ -1,3 +1,19 @@
+## 1.90.0
+
+### 新增 GoTrue Hosted App 範本（非租戶成員的登入）
+
+AI-GO spec `docs/specs/2026-12-11-hosted-app-external-users-design.md` §5.1（AI-GO PR #2900）：非租戶成員（學員、客戶）由 App 自己跑 GoTrue，名單存在租戶專屬資料庫的 `auth` schema。
+本版只新增範本與本機驗證；搬遷步驟與文件另票。
+
+- `resources/hosted-gotrue/Dockerfile`：以 `public.ecr.aws/supabase/gotrue:v2.197.0` 為底，加裝 `psql`，入口改為 `start.sh`。
+- `resources/hosted-gotrue/start.sh`：每次啟動依序做 5 步，任一步失敗就以非 0 結束：
+  建 `auth` schema、執行 migration、在 `20240427152123` 已套用且 `20240612123726` 未套用時補做該 migration 不涉及角色的部分（專屬資料庫沒有 `postgres` 角色）、
+  收回 `tenant_app` 對 `auth` 的全部權限、以 `DIRECT_URL` 加 `search_path=auth` 啟動 GoTrue。金鑰只從環境變數讀。
+  步驟 1–4 在同一把 advisory lock 內做，2 個實例同時啟動不會互撞；`GOTRUE_DB_MAX_POOL_SIZE` 預設 3，避免用光 `tenant_owner` 的 10 條連線上限。
+- `resources/hosted-gotrue/verify-local.sh`：用 docker 起 PG17 模擬專屬資料庫（超級使用者 `aigo_admin`、沒有 `postgres` 角色），依序驗空庫、已有 `public` 表、重跑三種狀態。
+  角色連線上限照平台（`tenant_owner` 10、`tenant_app` 60）；空庫與重跑各同時啟動 2 個實例。
+  不對 host 開 port；密碼與 JWT secret 每次隨機產生。2026-12-12 本機連跑 8 次皆 PASS。
+
 ## 1.89.0
 
 ### 新增規則 37：改一個 app 的行為，要檢查同租戶的其他 app
