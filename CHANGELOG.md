@@ -7,7 +7,8 @@
 
 - `custom-app-dev-guide.md` §27：現況改為 **prod 已在執法**（`POLICY_GATE_MODE` 自 v1.16.0 起 on），舊的「UAT on／prod off」作廢；
   §27.1 補欄位值域（**沒有 allow**）、`name` 必填、`resource_id` 填實體名、`system.admin` 不豁免、多條規則疊加取最嚴、
-  App 身分沒有角色、`kind=script` 不要替租戶寫；立場句改為「規劃時主動擬規則草案交租戶確認」。
+  App 身分沒有角色、`kind=script` 不要替租戶寫（存檔不檢查語法；三個表單欄位帶空陣列回 500）；
+  立場句改為「規劃時主動擬規則草案交租戶確認」。
 - §27.2「規則是 per-app 的」改寫：App 級規則只管經過那支 App 的存取，擋得住直接打 API 與別支 App 的只有**租戶級**規則；
   沒有 allow，做不到「只放行某支 App」。
 - 新增 §27.4：為什麼 action 內分流不夠、prod 實測表、七個規劃步驟、**資料保護表**、租戶開放員工自行開發時的角色設計

@@ -1768,7 +1768,9 @@ DELETE /api/v1/builder/apps/{app_id}   （builder.access；實測回 200，之�
   `kind` ∈ `declarative`／`script`。`name` **必填**（缺了 422）；自建表的 `resource_id` 填表的
   **實體名 `physical_name`**（或 `*`），不是顯示名
 - **`kind=script` 規則不要替租戶寫**：帶 `effect` 回 422「script 列不得帶此欄位」，程式介面本 skill 沒有文件；
-  `code` 是語法錯誤的 Python 時 prod 回 500（2026-12-11，規則沒建出來）。宣告式（`declarative`）做得到的就用宣告式
+  存檔時**不檢查 Python 語法**（`code: "x = ("` 照樣 201，錯誤要到求值時才浮現）；`subject_role_ids`／`where_dsl`／
+  `hide_columns` 帶**空陣列** `[]` 回 **500**、規則沒建出來——script 列這三欄要整個省略或給 `null`
+  （2026-12-11 測試租戶實打）。宣告式（`declarative`）做得到的就用宣告式
 - **判定以使用者角色為準，擁有者也不豁免**：`subject_role_ids` 為空、或與呼叫者的角色有交集才命中
   （核自 `services/data_policy/evaluator.py`）；`system.admin` **沒有**豁免（2026-12-11 prod：deny 對象設成
   「擁有者」角色，擁有者本人直接打 records 也 403）。經由 App 呼叫時判的也是使用者角色——explain 回
