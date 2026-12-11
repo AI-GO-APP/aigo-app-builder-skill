@@ -472,8 +472,8 @@ App 名稱：
 
    **例外**：§2 第 9 項要求加 `--no-privileges` 或 `--no-comments` 的，試跑與正式匯出都加在 `pg_dump` 後面（例如 `pg_dump -Fc -n public --no-privileges ...`）。
 
-   **§2 第 8 項查到 `pg_attver`，或第 11 項要改名的，要先清理**：在本機 PostgreSQL 17 還原一次、拿掉 `pg_attver`、改名，再重新匯出。不碰 Supabase。
-   要改名的，先把下面的查詢存成 `$HOME/db-cutover/rename-gen.sql`，它會產生刪註解與改名的 SQL：
+   **§2 第 8 項查到 `pg_attver`，或第 11 項要改名或刪註解的，要先清理**：在本機 PostgreSQL 17 還原一次、拿掉 `pg_attver`、改名、刪註解，再重新匯出。不碰 Supabase。
+   要改名或刪註解的（§2 第 11 項只查到 `comment` 也算），先把下面的查詢存成 `$HOME/db-cutover/rename-gen.sql`，它會產生刪註解與改名的 SQL：
 
    ```sql
    WITH n AS (
@@ -539,7 +539,7 @@ App 名稱：
    - 第 4 行必須印出 0。報錯、沒印數字或不是 0，都不要往下做：不是 0 表示還有沒拿掉的 `pg_attver` 寫法。
      它只改 `ALTER TABLE ... ALTER COLUMN ... SET (...)` 這種行，表資料不會動；同一個欄位的其他選項（例如 `n_distinct`）會保留。
    - 第 6 行讓重新匯出的檔案不帶「撤掉所有角色對 `public` 的使用權」這一筆；少了它，平台匯入後 `public` 只剩明確授權的角色能用。
-   - 第 7、8 行只在 §2 第 11 項要改名時跑。第 7 行印出每一筆刪註解與改名，`RENAME TO` 後面是新名稱。
+   - 第 7、8 行只在 §2 第 11 項要改名或刪註解時跑。第 7 行印出每一筆刪註解與改名，`RENAME TO` 後面是新名稱。
    - 有全形符號、要自己改名的（§2 第 11 項種類結尾是 `?` 的），在第 7 行之後、第 8 行之前跑，例如：
      `docker exec dump-clean psql -U postgres -d clean -v ON_ERROR_STOP=1 -c 'ALTER POLICY "全形（讀）" ON public.notes RENAME TO 全形_讀;'`
    - 第 8 行只能剩種類結尾是 `?`、而且名稱都是字的列。有其他列表示還有名稱沒改到，不要往下做。
