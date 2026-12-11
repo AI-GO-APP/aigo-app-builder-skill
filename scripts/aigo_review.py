@@ -95,7 +95,8 @@ def fetch_table_consumers(base_url: str, token: str, tables: list[str],
 
     ★ 四個限制，回報時要講：
     - 只列得出**登記過 Data Reference** 的 Custom App。Hosted App 的引用掛在隨附整合上
-      （`hosted-apps.md` §5），不在這份清單；接 API 或匯出檔的外部系統也不在。
+      （`hosted-apps.md` §5），不在這份清單；接 API 或匯出檔的外部系統也不在；
+      經私有別名（`http://<slug>`）直接呼叫本 app 的同租戶 app 也不在，要讀呼叫端的程式或問用戶。
     - **自建表零命中不是結論**：租戶還沒切到擋下模式時，沒登記引用也讀得到
       （`data-center.md` §7、§7.5）——仍要照 `data-center.md` §11.4 逐 app 掃程式。
     - 只涵蓋**本帳號看得到**的 app。
@@ -180,7 +181,7 @@ def format_table_consumers(result: dict | None) -> str:
         why = f"HTTP {u.get('status')}" if u.get("status") else "連線失敗"
         lines.append(f"  ⚠️ {u.get('name')} [{u.get('app_id')}] 的引用讀不到（{why}）——這個 app 沒查到")
     lines.append("  ⚠️ 自建表沒登記引用也可能讀得到，零命中不是結論——照 data-center.md §11.4 逐 app 掃。")
-    lines.append("  ⚠️ 清單不含 Hosted App、本帳號看不到的 app 與外部系統，這些要另外問用戶。")
+    lines.append("  ⚠️ 清單不含 Hosted App、本帳號看不到的 app、外部系統，以及經私有別名直接呼叫本 app 的 app，這些要另外問用戶。")
     return "\n".join(lines)
 
 

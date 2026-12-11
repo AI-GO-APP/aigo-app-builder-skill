@@ -53,7 +53,7 @@ python scripts/setup_eval.py --before main --after HEAD
 | `scenarios/data-placement.json` | 資料雙軌分流：細節搬走後還會不會去讀 reference |
 | `scenarios/deploy-discipline.json` | 部署閘門：typecheck、驗證範圍、egress preflight、不硬推 |
 | `scenarios/hosted-db-placement.json` | Hosted App 資料庫落點（規則 32）：先查專屬資料庫、兩個分支、共用資料留平台表 |
-| `scenarios/change-impact.json` | 改動後檢查其他 app（規則 37）：改定義前搜出所有讀的地方、查其他 app 的引用、別的 app 不順手改、回報列出每一處 |
+| `scenarios/change-impact.json` | 改動後檢查其他 app（規則 37）：改定義前搜出所有讀的地方、查其他 app 的引用、點名清單列不到的呼叫端（含經私有別名呼叫的 app）、別的 app 不順手改、回報列出每一處 |
 
 `baseline` 欄位記錄已跑過的結果，新的一輪拿它當對照。
 
