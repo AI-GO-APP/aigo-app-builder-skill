@@ -782,7 +782,7 @@ Custom App 介面 ＋ Hosted App 承接常駐進程／自選框架時，呼叫�
     容器看到的值只可能來自平台驗過的 session。前提是請求**真的經過 proxy**（平台網域／已綁的自訂網域）；
     app 若另開別的入口，那條入口上的 `X-Aigo-*` 不受這個保證
   - **只認 8080 上的標頭**：8080 只收平台的流量（queue-proxy 與平台 namespace）。同租戶互連的 18080
-    上收到的 `X-Aigo-*` 是呼叫端 App 自己寫的，不可據以認人（§6.1）。這條在 prod 等平台下一個 `v*` tag 生效
+    上收到的 `X-Aigo-*` 是呼叫端 App 自己寫的，不可據以認人（§6.1）
   - **只在 internal app 的已登入請求出現**（proxy 只注入驗過的 session，值為空的欄不注入）。`public` app
     沒有平台注入的身分——所以 §5.1 的 public 後端不能靠 `X-Aigo-*` 認人，那條線照舊自驗簽章
   - header 只到**伺服端**，瀏覽器 JS 讀不到；前端要顯示「我是誰」就由自己的後端回一支 `/me`
@@ -824,40 +824,50 @@ Custom App 介面 ＋ Hosted App 承接常駐進程／自選框架時，呼叫�
 
 **要被同租戶其他 App 呼叫的 Hosted App，另外聽 `0.0.0.0:18080`，而且 18080 上不認 `X-Aigo-*`。**
 只從公開網址被呼叫的 App 不用改。
-依據是平台 `main` 2026-12-11 合併的變更（UAT 先生效；prod 等下一個 `v*` tag，見本檔開頭「部署落差」）。
+依據是平台 `main` 2026-12-11 合併的變更；UAT 先生效，prod 隨平台下一版生效（見本檔開頭「部署落差」）。
 
 - **網址**：Hosted App 的私有別名是 `http://<slug>`（port 80），連到容器的 **18080**。Custom App 的
   `http://ca-<slug>` 沒有改，仍連到 runner 的 8080。
-- **誰連得到**：同租戶的 Hosted App、Custom App 的 runner 與 dev-runner、Hosted Service（只在 UAT 開）。它們連 Hosted App
-  只能到 18080。容器的 8080 只收平台的流量。
+- **誰連得到**：同租戶的 Hosted App、Custom App 的 runner 與 dev-runner、Hosted Service（只在 UAT 開）。
+  它們連 Hosted App 只能到 18080。容器的 8080 只收平台的流量。Custom App 的 Server Action 呼叫 Hosted App
+  仍照 §5.1 走公開網址。
 - **為什麼要分兩個埠**：8080 上的 `X-Aigo-*` 是 auth-proxy 先剝再注入的，可信（§6）。18080 上的
   `X-Aigo-*` 是呼叫端 App 自己寫的，可以是任何值。
+- **別名不會叫醒 App**：別名直接選 Pod，不經 Knative。被呼叫端沒有執行中的實例時，連線被拒。
+  會被同租戶呼叫的 App 要開 `always_on`（§3.0），或接受沒有實例時呼叫失敗。
 - **怎麼聽**：程式照舊聽 `$PORT`，再開第二個 listener 綁 `0.0.0.0:18080`。18080 不寫進 Dockerfile 的
-  `EXPOSE`，寫了 precheck 會判成多 port（§2）。共用同一個 handler 時，在 18080 的入口先刪掉所有
-  `X-Aigo-*`，認人的程式在沒有 `X-Aigo-User-Id` 時要拒絕。Node 的寫法（`app` 是原本的 handler，
-  例如 Express app）：
+  `EXPOSE`，寫了 precheck 會判成多 port（§2）。
+- **怎麼認人**：依請求進來的本機埠判斷，不靠刪標頭。只刪 `req.headers` 不夠：Node 的 `req.rawHeaders`
+  仍留著原值，有些框架從那裡讀。所有讀 `X-Aigo-*` 的地方都走同一支函式，埠不是 `$PORT` 就回 `null`，
+  沒有使用者就拒絕。WebSocket 的 `upgrade` 處理也走這支。Node 的寫法（`app` 是原本的 handler，例如 Express app）：
 
   ```js
   import http from 'node:http';
-  http.createServer(app).listen(Number(process.env.PORT), '0.0.0.0');
-  http.createServer((req, res) => {
-    for (const name of Object.keys(req.headers)) {
-      if (name.startsWith('x-aigo-')) delete req.headers[name];
-    }
-    app(req, res);
-  }).listen(18080, '0.0.0.0');
+  const PORT = Number(process.env.PORT);
+
+  export function platformUserId(req) {
+    if (req.socket.localPort !== PORT) return null;
+    return req.headers['x-aigo-user-id'] ?? null;
+  }
+
+  http.createServer(app).listen(PORT, '0.0.0.0');
+  http.createServer(app).listen(18080, '0.0.0.0');
   ```
 
-  只給其他 App 用的路由較少時，18080 改掛一個只有這些路由的 handler 更單純。框架自己只開一個 listener
-  時（例如 `next start`），改用自訂 server 進入點，仍是同一個行程（§2 單一前台行程）。
-- **代使用者呼叫**：呼叫端要明確把使用者 id 放進請求。接收端把它當成呼叫端 App 的說法，不是驗過的身分。
-  18080 上沒有平台給的呼叫端身分，同租戶任何 App 都連得到。要限定呼叫端，兩邊在環境變數（§4）放同一把
-  密鑰，請求帶上、接收端比對。
-- **生效時間**：別名的目標埠只在該 App 下次 Ensure 時改寫：重新部署、重啟、套用環境變數。平台不會自動
-  替既有 App 重跑。重啟要有執行中的實例，沒有時回 409「目前沒有執行中的實例」，改用重新部署。
-  擋 8080 的網路規則一套用就生效，所以在別名改寫前，同租戶呼叫會逾時。prod 的做法：
-  1. 平台上 tag 之前，先部署有 18080 listener 的版本。這時別名還指 8080，多聽 18080 沒有影響。
-  2. 平台上 tag 之後，重啟或重新部署這支 App 一次，別名才改指 18080。
+  只給其他 App 用的路由較少時，18080 改掛一個只有這些路由、完全不讀 `X-Aigo-*` 的 handler 更單純。
+  框架自己只開一個 listener 時（例如 `next start`），改用自訂 server 進入點，仍是同一個行程（§2 單一前台行程）。
+- **代使用者呼叫**：呼叫端把使用者 id 放在 body 或不以 `X-Aigo-` 開頭的標頭。接收端把它當成呼叫端 App
+  的說法，不是驗過的身分。18080 上沒有平台給的呼叫端身分，同租戶任何 App 都連得到。要限定呼叫端，
+  兩邊在環境變數（§4）放同一把密鑰，請求帶上、接收端比對。
+- **別名什麼時候改指 18080**：只在平台替這支 App 套用執行期設定時改寫，平台不會自動替既有 App 做。
+  會觸發的動作：重新部署、重啟、`PUT /{id}/runtime-settings`、增刪額外埠、停用再啟用。
+  最省事的是把目前的設定原樣 `PUT /{id}/runtime-settings` 一次：不重建，也不需要執行中的實例。
+  重啟要有執行中的實例，沒有時回 409「目前沒有執行中的實例」。
+- **換版時的做法**：
+  - UAT 已生效：部署有 18080 listener 的版本一次，listener 與別名同時就位。
+  - prod：平台換版前先部署有 18080 listener 的版本。這時別名還指 8080，多聽 18080 沒有影響。
+    平台換版完成後，再照上一條改寫別名一次。換版到改寫之間，同租戶呼叫會逾時；
+    平台換版沒有通知租戶，看到同租戶呼叫逾時就立刻改寫。
 - **18080 是保留埠**：額外埠（`/{id}/ports`）不可用 18080，backend 回 422。
 
 ## 7. 持久化語意（★ 資料放哪裡才不會消失）

@@ -2,13 +2,14 @@
 
 ### Hosted App 的同租戶互連改走 18080，8080 只收平台流量
 
-平台 `main` 2026-12-11 合併：私有別名 `http://<slug>` 改連容器的 18080，同租戶的 App 連不到 8080。UAT 先生效，prod 等下一個 `v*` tag。
+平台 `main` 2026-12-11 合併：私有別名 `http://<slug>` 改連容器的 18080。UAT 先生效，prod 隨平台下一版生效。
 
 - `references/hosted-apps.md` 新增 §6.1：被同租戶其他 App 呼叫的 App 另外聽 `0.0.0.0:18080`，18080 不寫進 `EXPOSE`；
-  18080 上的 `X-Aigo-*` 是呼叫端寫的，不可據以認人，附 Node 刪標頭的寫法；代使用者呼叫時，使用者 id 是呼叫端的說法；
-  別名要等該 App 下次部署、重啟或套用環境變數才改寫，prod 先部署有 18080 的版本，上 tag 後再重啟一次；18080 不可當額外埠。
+  依請求進來的本機埠決定認不認 `X-Aigo-*`，附 Node 寫法；代使用者呼叫時，使用者 id 是呼叫端的說法；
+  別名不會叫醒 App；別名要等平台替該 App 套用執行期設定才改寫，最省事的是原樣 `PUT runtime-settings` 一次；
+  prod 先部署有 18080 的版本，平台換版後再改寫一次；18080 不可當額外埠。
 - §2 新增一列，單一 HTTP port 那一列補上 18080 的例外；§6 的「為什麼可信」補上只認 8080。
-- `member-admin.md` §6、`troubleshooting.md`（「打 `http://<slug>` 連線被拒或逾時」）、`SKILL.md` 索引跟著改。
+- `member-admin.md` §6、`supabase-to-dedicated-db.md`、`troubleshooting.md`（「打 `http://<slug>` 連線被拒或逾時」）、`SKILL.md` 索引跟著改。
 
 ## 1.87.2
 
