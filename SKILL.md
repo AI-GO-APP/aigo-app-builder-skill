@@ -295,6 +295,7 @@ Custom 過 `custom-app-dev-guide.md` §28.1（答案幾乎一律是「關」，�
 | 37 | **改一個 app 的行為，要檢查同租戶的其他 app：共用的資料與定義不能只改一半；功能相近的 app 問一次要不要對齊** | (a) ★ 強制；⚠️ 靜默出錯；(b) 預設原則（Custom／Hosted 皆適用） |
 
 > 完整說明、判準與實測佐證在 `references/dev-rules.md`（含目錄）；規則 18 雙軌分流、18.5 命名兩步法、23 角色沿用必讀原文。
+> 該檔的規則是編號清單項（`32. **…**`），不是標題，搜標題找不到：用 `^32\. ` 這種 pattern 搜行號，再從那一行讀到下一條規則為止（長的超過 80 行，只看搜到的那一行不算讀過）。
 ### Server-Side Action 撰寫（★ 四條硬規則；`ctx` 清單見 `custom-app-dev-guide.md` §7）
 
 ```python
@@ -454,7 +455,7 @@ if (file) downloadFile(file);
 Hosted App 線（不走 Phase 2–4）：
   任何 `aigo` 指令前 → ✅ hosted-apps.md §3.3 版本閘門（`aigo_cli_check.py` 非零＝瀏覽器登入不可用，先重裝；找不到 `aigo` 時連 token 部署也不行）
   deploy/redeploy → ✅ hosted-apps.md §3.4 部署後驗證閘門（含讀回 `always_on`＝§3.0 決策；未通過不得對外交付）
-  用資料庫前 → ✅ `aigo db status` 查租戶有沒有專屬資料庫，落點照規則 32（hosted-apps.md §7.1、§7.2）
+  用資料庫前 → ✅ `aigo db status` 查租戶有沒有專屬資料庫；落點先讀 `dev-rules.md` 規則 32 全文，再看 hosted-apps.md §7.1、§7.2。逐個資料實體的落點表、「不要自己設 `DATABASE_URL`／`DIRECT_URL`」、別的 app 要讀的資料為何留平台表，都在規則 32 全文
 
 資料操作線（不開發 app）：
   寫入前 → ✅ data-operations.md §3.5 寫入閘門（估影響面 → 備份 → 試一筆 → 用戶確認）
