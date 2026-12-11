@@ -387,8 +387,8 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
             AND EXISTS (SELECT 1 FROM pg_class q WHERE q.oid = s.objid AND q.relkind = 'S'))
     ), flagged AS (
       SELECT kind, obj, name,
-             name <> btrim(name, ' ') OR name ~ '[\x01-\x1f\x5c\x7f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]' AS always,
-             name ~ '^[0-9$]' OR name ~ '[\x01-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]' AS bad,
+             name <> btrim(name, ' ') OR name ~ '[\x01-\x1f\x5c\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0001-\U000e007f]' AS always,
+             name ~ '^[0-9$]' OR name ~ '[\x01-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0001-\U000e007f]' AS bad,
              name ~ '[^\x01-\x7f]' AS non_ascii
       FROM names
     )
@@ -418,7 +418,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
       App 讀這些註解的話要另外處理（少見）。
     - 種類是 `relation`（表、view、sequence）、`function`、`type` 或 `serial column`（結尾是 `?` 且有符號的、結尾是 `!` 的也算）：
       App 用名稱找這些物件，改名就要連程式一起改，本文沒有實測這條路。停下來問平台第二段那句話，第二段上線前不要切換。
-      結尾是 `!` 的，第二段上線後也會被拒，一樣先問平台再切換。
+      結尾是 `!` 的，第二段上線後也會被拒，不要切換，問平台怎麼處理。
 
 盤點結果有任何一項不確定，先停下來問，不要帶著進切換。
 
@@ -524,9 +524,9 @@ App 名稱：
      SELECT 1 AS step, stmt FROM comments WHERE stmt IS NOT NULL
      UNION ALL
      SELECT 2, stmt || quote_ident(regexp_replace(CASE WHEN name ~ '^[0-9$]' THEN 'x_' || name ELSE name END,
-                                                  '[\x01-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]', '_', 'g')) || ';'
+                                                  '[\x01-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0001-\U000e007f]', '_', 'g')) || ';'
      FROM n
-     WHERE name ~ '^[0-9$]' OR name ~ '[\x01-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]'
+     WHERE name ~ '^[0-9$]' OR name ~ '[\x01-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0001-\U000e007f]'
    ) s
    ORDER BY step, stmt;
    ```
@@ -554,6 +554,7 @@ App 名稱：
    - 有全形符號、要自己改名的（§2 第 11 項種類結尾是 `?` 的），在第 7 行之後、第 8 行之前跑，例如：
      `docker exec dump-clean psql -U postgres -d clean -v ON_ERROR_STOP=1 -c 'ALTER POLICY "全形（讀）" ON public.notes RENAME TO 全形_讀;'`
    - 第 8 行只能剩種類結尾是 `?`、而且名稱都是字的列。有其他列表示還有名稱沒改到，不要往下做。
+     §2 第 11 項第二段已上線、平台確認不用處理的列也可以留著。
      §2 第 11 項第一段已上線的，`policy?`、`trigger?`、`constraint?`、`rule?` 的列有全形符號也可以留著。
    - 第 7 行報 `already exists`：兩個舊名稱改完撞名（例如 `own notes` 和 `own-notes`）。刪掉容器從頭再跑，
      跑第 7 行之前先自己把其中一個改成別的名稱（例如 `ALTER POLICY "own-notes" ON public.notes RENAME TO own_notes_2;`）。
