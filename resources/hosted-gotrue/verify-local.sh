@@ -5,6 +5,8 @@
 # 角色與預設權限照專屬資料庫的 bootstrap 仿製（tenant_owner NOCREATEROLE、有 CREATE ON DATABASE；
 # tenant_app；NOLOGIN 的 anon／authenticated／service_role；tenant_owner 的預設權限給 tenant_app 讀寫）。
 # 依序驗三種狀態：空庫（empty）、已有 public 表（imported）、對 imported 重跑（rerun）。
+# 角色連線上限照平台（tenant_owner 10、tenant_app 60）。
+# empty 與 rerun 同時啟動 2 個實例，驗啟動鎖：兩個都要起得來。
 # 每種狀態檢查：GoTrue 啟動後 /health 回應、auth.schema_migrations 有 75 筆、tenant_app 碰不到 auth。
 # 不對 host 開任何 port；容器之間走專用的 docker network。結束時清掉容器、網路與映像。
 # 密碼與 JWT secret 每次執行隨機產生，不寫在腳本裡。
@@ -24,9 +26,9 @@ OWNER_PW="$(rand)"
 APP_PW="$(rand)"
 JWT_SECRET="$(rand)"
 
-GT_CONTAINERS=()
+GT_CONTAINERS=("$PG")
 cleanup() {
-  for c in "${GT_CONTAINERS[@]}" "$PG"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
+  for c in "${GT_CONTAINERS[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
   docker network rm "$NET" >/dev/null 2>&1 || true
   docker image rm "$IMAGE" >/dev/null 2>&1 || true
 }
@@ -61,6 +63,8 @@ CREATE ROLE tenant_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION N
 CREATE ROLE anon NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE authenticated NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE service_role NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE tenant_owner CONNECTION LIMIT 10;
+ALTER ROLE tenant_app CONNECTION LIMIT 60;
 GRANT tenant_owner TO aigo_admin;
 SQL
 
@@ -103,18 +107,29 @@ INSERT INTO public.notes (owner, body) VALUES
 SQL
 }
 
-# 以範本映像啟動 GoTrue，等到 /health 回應。第 1 個參數是資料庫名，第 2 個是狀態名。
+# 以範本映像同時啟動 N 個 GoTrue 實例，等到每個的 /health 都回應。參數：資料庫名、狀態名、實例數。
 run_gotrue() {
-  local db="$1" label="$2" name="$RUN_ID-gotrue-$2"
-  GT_CONTAINERS+=("$name")
-  docker run -d --name "$name" --network "$NET" \
-    -e DIRECT_URL="postgres://tenant_owner:$OWNER_PW@$PG:5432/$db?sslmode=disable" \
-    -e GOTRUE_JWT_SECRET="$JWT_SECRET" \
-    -e GOTRUE_JWT_AUD=authenticated \
-    -e GOTRUE_SITE_URL=http://localhost:3000 \
-    -e API_EXTERNAL_URL=http://localhost:8080 \
-    -e GOTRUE_DISABLE_SIGNUP=true \
-    "$IMAGE" >/dev/null
+  local db="$1" label="$2" count="$3" i name
+  for i in $(seq 1 "$count"); do
+    name="$RUN_ID-gotrue-$label-$i"
+    GT_CONTAINERS+=("$name")
+    docker run -d --name "$name" --network "$NET" \
+      -e DIRECT_URL="postgres://tenant_owner:$OWNER_PW@$PG:5432/$db?sslmode=disable" \
+      -e GOTRUE_JWT_SECRET="$JWT_SECRET" \
+      -e GOTRUE_JWT_AUD=authenticated \
+      -e GOTRUE_SITE_URL=http://localhost:3000 \
+      -e API_EXTERNAL_URL=http://localhost:8080 \
+      -e GOTRUE_DISABLE_SIGNUP=true \
+      "$IMAGE" >/dev/null
+  done
+  for i in $(seq 1 "$count"); do
+    name="$RUN_ID-gotrue-$label-$i"
+    wait_health "$name" "$label#$i"
+  done
+}
+
+wait_health() {
+  local name="$1" label="$2"
   for _ in $(seq 1 90); do
     if docker exec "$name" wget -q -O /dev/null http://127.0.0.1:8080/health >/dev/null 2>&1; then
       return 0
@@ -129,16 +144,30 @@ run_gotrue() {
   fail "$label: GoTrue /health did not respond"
 }
 
-stop_gotrue() { docker rm -f "$RUN_ID-gotrue-$1" >/dev/null; }
+gotrue_logs() {
+  local label="$1" c
+  for c in "${GT_CONTAINERS[@]}"; do
+    case "$c" in "$RUN_ID-gotrue-$label-"*) docker logs "$c" 2>&1 ;; esac
+  done
+}
 
-# 檢查一種狀態並印出結果列。第 3 個參數是 step 3 預期的日誌（applied 或 skipped）。
+stop_gotrue() {
+  local label="$1" c
+  for c in "${GT_CONTAINERS[@]}"; do
+    case "$c" in "$RUN_ID-gotrue-$label-"*) docker rm -f "$c" >/dev/null ;; esac
+  done
+}
+
+# 檢查一種狀態並印出結果列。第 3 個參數是 step 3 預期的日誌：
+# applied（恰好 1 個實例補做，其餘略過）或 skipped（全部略過）。
 check_state() {
-  local db="$1" label="$2" step3="$3" name="$RUN_ID-gotrue-$2"
-  local logs migrations denied
-  logs="$(docker logs "$name" 2>&1)"
+  local db="$1" label="$2" step3="$3"
+  local logs applied migrations denied
+  logs="$(gotrue_logs "$label")"
+  applied="$(grep -c "step 3: applying 20240612123726" <<<"$logs" || true)"
   case "$step3" in
-    applied) grep -q "step 3: applying 20240612123726" <<<"$logs" || fail "$label: step 3 did not apply the patch" ;;
-    skipped) grep -q "step 3: skipped" <<<"$logs" || fail "$label: step 3 was not skipped" ;;
+    applied) [ "$applied" = "1" ] || fail "$label: step 3 applied $applied times, expected 1" ;;
+    skipped) [ "$applied" = "0" ] || fail "$label: step 3 applied $applied times, expected 0" ;;
   esac
 
   migrations="$(admin_sql "$db" -c "SELECT count(*) FROM auth.schema_migrations")"
@@ -168,17 +197,17 @@ SQL
 }
 
 create_tenant_db tenant_db_empty
-run_gotrue tenant_db_empty empty
+run_gotrue tenant_db_empty empty 2
 check_state tenant_db_empty empty applied
 stop_gotrue empty
 
 create_tenant_db tenant_db_imported
 import_public tenant_db_imported
-run_gotrue tenant_db_imported imported
+run_gotrue tenant_db_imported imported 1
 check_state tenant_db_imported imported applied
 stop_gotrue imported
 
-run_gotrue tenant_db_imported rerun
+run_gotrue tenant_db_imported rerun 2
 check_state tenant_db_imported rerun skipped
 [ "$(admin_sql tenant_db_imported -c "SELECT count(*) FROM public.notes")" = "2" ] || fail "rerun: public.notes changed"
 stop_gotrue rerun

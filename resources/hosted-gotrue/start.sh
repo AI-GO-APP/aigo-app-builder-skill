@@ -7,6 +7,7 @@
 #   4. 收回 tenant_app 對 auth schema、表、序列、函式的全部權限。
 #      每次都做：GoTrue 升級新增的表會再從 tenant_owner 的預設權限拿到授權。
 #   5. 以 GOTRUE_DB_DATABASE_URL=DIRECT_URL 加 search_path=auth 啟動 GoTrue。
+# 步驟 1–4 在同一把 advisory lock 內做：平台可能同時啟動 2 個實例，不鎖會讓其中一個在 migration 或 REVOKE 撞到而結束。
 # 金鑰（GOTRUE_JWT_KEYS 等）只從環境變數讀。本腳本不印出連線字串。
 set -eu
 
@@ -25,10 +26,30 @@ GOTRUE_DB_DRIVER=postgres
 GOTRUE_DB_NAMESPACE=auth
 GOTRUE_API_HOST=0.0.0.0
 PORT="${PORT:-8080}"
-export GOTRUE_DB_DATABASE_URL GOTRUE_DB_DRIVER GOTRUE_DB_NAMESPACE GOTRUE_API_HOST PORT
+# 專屬資料庫的 tenant_owner 連線上限是 10；不設上限時 GoTrue 在尖峰會用光，連同其他用 DIRECT_URL 的連線一起被拒。
+# 2 個實例各 3 條，留給啟動中的實例與其他用途。
+GOTRUE_DB_MAX_POOL_SIZE="${GOTRUE_DB_MAX_POOL_SIZE:-3}"
+export GOTRUE_DB_DATABASE_URL GOTRUE_DB_DRIVER GOTRUE_DB_NAMESPACE GOTRUE_API_HOST PORT GOTRUE_DB_MAX_POOL_SIZE
+
+# 用一條背景 psql 連線持有 session 級 advisory lock，直到步驟 4 結束。腳本中途結束時連線跟著斷，鎖自動釋放。
+lock_dir="$(mktemp -d)"
+mkfifo "$lock_dir/in" "$lock_dir/out"
+psql_owner <"$lock_dir/in" >"$lock_dir/out" 2>&1 &
+lock_pid=$!
+exec 3>"$lock_dir/in" 4<"$lock_dir/out"
+rm -rf "$lock_dir"
+log "waiting for startup lock"
+echo "SELECT 'locked:' || pg_advisory_lock(hashtext('aigo-gotrue-startup'))::text;" >&3
+IFS= read -r lock_line <&4 || lock_line=""
+[ "$lock_line" = "locked:" ] || die "cannot take startup lock: $lock_line"
 
 log "step 1: create schema auth if not exists"
-psql_owner -c "CREATE SCHEMA IF NOT EXISTS auth" || die "step 1: create schema auth"
+psql_owner <<'SQL' || die "step 1: create schema auth"
+BEGIN;
+CREATE SCHEMA IF NOT EXISTS auth;
+REVOKE ALL ON SCHEMA auth FROM tenant_app;
+COMMIT;
+SQL
 
 log "step 2: run migrations"
 if auth migrate; then
@@ -97,6 +118,9 @@ REVOKE ALL ON ALL ROUTINES IN SCHEMA auth FROM tenant_app;
 REVOKE ALL ON SCHEMA auth FROM tenant_app;
 COMMIT;
 SQL
+
+exec 3>&- 4<&-
+wait "$lock_pid" || true
 
 log "step 5: start GoTrue on port $PORT"
 exec auth serve

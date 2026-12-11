@@ -9,8 +9,10 @@ AI-GO spec `docs/specs/2026-12-11-hosted-app-external-users-design.md` §5.1（A
 - `resources/hosted-gotrue/start.sh`：每次啟動依序做 5 步，任一步失敗就以非 0 結束：
   建 `auth` schema、執行 migration、在 `20240427152123` 已套用且 `20240612123726` 未套用時補做該 migration 不涉及角色的部分（專屬資料庫沒有 `postgres` 角色）、
   收回 `tenant_app` 對 `auth` 的全部權限、以 `DIRECT_URL` 加 `search_path=auth` 啟動 GoTrue。金鑰只從環境變數讀。
+  步驟 1–4 在同一把 advisory lock 內做，2 個實例同時啟動不會互撞；`GOTRUE_DB_MAX_POOL_SIZE` 預設 3，避免用光 `tenant_owner` 的 10 條連線上限。
 - `resources/hosted-gotrue/verify-local.sh`：用 docker 起 PG17 模擬專屬資料庫（超級使用者 `aigo_admin`、沒有 `postgres` 角色），依序驗空庫、已有 `public` 表、重跑三種狀態。
-  不對 host 開 port；密碼與 JWT secret 每次隨機產生。2026-12-12 本機實跑 PASS。
+  角色連線上限照平台（`tenant_owner` 10、`tenant_app` 60）；空庫與重跑各同時啟動 2 個實例。
+  不對 host 開 port；密碼與 JWT secret 每次隨機產生。2026-12-12 本機連跑 8 次皆 PASS。
 
 ## 1.89.0
 
