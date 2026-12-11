@@ -32,7 +32,7 @@
 | 呼叫第三方 API | | `ctx.http.call(slug, ...)` + Builder「外部服務」同名 slug 白名單；**計畫階段就要建** | dev-guide §25 |
 | 環境變數／金鑰（★ 逐顆列：程式碼＋`.env.example`＋原託管平台 env 頁＋本機排程，四來源聯集） | | `ctx.secrets`（Builder「服務」tab 設定）；不進 code、不進 config。對帳表每列寫目標位置；後端密鑰照 dev-guide §25.2 寫入（值由負責人填 600 本機檔由 AI 讀檔寫入，或負責人自己貼到「服務」tab）、前端設定另列。Hosted 線：runtime-settings，逐顆對帳、尚缺的列給用戶提醒設定 | SKILL.md 規則、dev-guide §25、hosted-apps.md §4 |
 | 寄信／通知 | | `ctx` 沒有寄信能力——走第三方郵件服務（同「第三方 API」列） | dev-guide §25 |
-| Realtime／WebSocket 推播 | | Custom App **無對應**——輪詢替代，或此需求足以改判 Hosted App（回 §2.1 重新判斷） | hosted-apps.md §1 |
+| Realtime／WebSocket 推播 | | Custom App **無對應**——輪詢替代，或此需求足以改判 Hosted App（回 §2.1 重新判斷）。Hosted App 有專屬資料庫時用 SSE 加 `LISTEN/NOTIFY` | hosted-apps.md §1、§7.4 |
 | 使用者／認證 | | ★ 特殊處理，見下節——**不進資料表映射流程** | 下節 |
 | DB 層邏輯（trigger／view／RLS／procedure） | | ★ 特殊處理，見下下節 | 下下節 |
 
@@ -89,7 +89,7 @@ AI GO 的資料層**不提供**這些機制——邏輯必須上移到程式層�
 | RLS policy（列級權限） | internal：action 內用 `ctx.user_permissions`／`ctx.user_id` 分流（`dev-rules.md` 規則 23）；平台租戶隔離已由 DB Proxy 處理，**不要**自己補 tenant 過濾（規則 25） |
 | stored procedure | 改寫成 Server Action |
 | Supabase edge functions | 改寫成 Server Action；對外呼叫改 `ctx.http.call` |
-| Supabase realtime 訂閱 | 無對應——輪詢替代，或改判 Hosted App |
+| Supabase realtime 訂閱 | 無對應——輪詢替代，或改判 Hosted App（有專屬資料庫時照 hosted-apps.md §7.4） |
 | DB 層 unique／check 約束 | 自建表僅 `select` 型別有 CHECK、欄位可設唯一；複合約束無對應 → Server Action 寫入前檢查 |
 
 盤點結果：

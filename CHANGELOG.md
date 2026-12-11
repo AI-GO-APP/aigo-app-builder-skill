@@ -1,4 +1,4 @@
-## 1.85.1
+## 1.87.2
 
 ### eval：`data-placement` 第 2 條評分點只要求欄位級的條件
 
@@ -8,6 +8,50 @@
 - 結論錯仍算 FAIL：有對得上的原生欄位卻選 `custom_data`，或只為這個欄位另開一張關聯表
 - 加註兩點給評審：`customers` 的 Meta key 是 `crm_clients`；欄位有無以引用面 columns 為準，引用面沒有時改放 `custom_data` 不算違反。改評分點後在測試租戶跑 3 次，第 2 條 2 次 PASS；FAIL 的那次，評審把這兩點當成錯誤
 
+## 1.87.1
+
+### Hosted App 的同時請求上限：一個實例 80 個，SSE 長連線會把它占滿
+
+- `references/hosted-apps.md` §2 新增一列：每個實例同時最多處理 80 個請求（平台常數），兩個實例合計 160；用滿後新請求排隊，沒有錯誤訊息。
+- §7.4 補上 2026-12-11 UAT 實測：160 條 SSE 時兩個實例各 80 條，之後連健康檢查都沒有回應。
+  同時開著的分頁要遠少於 160；每個分頁只開一條 SSE；接近 160 的改成定時重抓或問平台。
+- `troubleshooting.md` 新增「很多人同時在線時 App 卡住」一列。
+
+## 1.87.0
+
+### Hosted App 的即時更新：SSE 加 `LISTEN/NOTIFY`，取代 Supabase Realtime
+
+- `references/hosted-apps.md` 新增 §7.4：伺服器用 SSE 推給瀏覽器，資料變更由 trigger 呼叫 `pg_notify`，每個實例一條 `tenant_app` 連線 `LISTEN`；
+  斷線時 App 自己補漏掉的事件；通知不分使用者，送給前端前要照使用者權限。只適用綁了專屬資料庫的 App。
+  依據是 2026-12-11 UAT 實測：SSE、WebSocket、一般請求都在 300 秒斷，SSE 原生重連約 1.1 秒，兩個實例都收得到通知。
+- §2 的 300 秒規則、§3.0 的常駐問題補上實測與 §7.4 的指引。
+- `supabase-to-dedicated-db.md`：Realtime 不再是「不適用」，改照 §2 第 13 項導到 `hosted-apps.md` §7.4；Presence、Edge Functions 仍先問平台。
+- `supabase-to-dedicated-db.md` 的不適用範圍寫清楚：瀏覽器端 `.from(`、`.rpc(` 仍不適用，只用 `.channel(` 訂閱的照第 13 項。
+- `migration-workflow.md` §2.0、`troubleshooting.md`、`resources/project_deconstruction_template.md`、`SKILL.md` 的索引跟著改。
+
+## 1.86.0
+
+### Supabase 整個退場：Auth 換 AI GO 登入，Storage、排程有去處
+
+- `references/supabase-to-dedicated-db.md`：方向改成 Supabase 的功能都換成 AI GO 的功能，最後關掉 Supabase 專案。
+  - §2 新增第 12 項 Supabase Auth：使用者都能成為租戶成員的改用 AI GO 登入；有不能成為成員的使用者時，Auth 暫留 Supabase 當過渡。
+    兩種都把 policy 改成對象 `public`、條件加上登入判斷（不加會讓沒登入的人讀到資料；`AS RESTRICTIVE` 的先問平台），`auth.uid()` 換成 `public.app_uid()`；App 以 `tenant_app` 連線並在每個交易帶入使用者。
+    改用 AI GO 登入的，在本機副本把使用者 id 換成 AI GO 的，並檢查外鍵都對得上。
+  - §2 新增第 13 項：Storage 目標是平台 App 檔案，搬移流程實測前暫留 Supabase；`pg_cron` 改由 Custom App 排程（先問平台）；`pg_net` 改由 App 發請求；Realtime、Edge Functions 仍不適用。
+  - §2 第 3、4、10 項、§3 第 1 項、§6、§8 跟著改；第 4 項的 `auth` 引用造成匯入失敗改成 UAT 實測結果。
+- `dev-rules.md` 規則 32、34，`member-admin.md` §7.1，`migration-workflow.md` §2.0、§2.4.5，`hosted-migration-runbook.md`：維持 Supabase Auth 不再是正當的終點，只當過渡。
+
+## 1.85.1
+
+### 專屬資料庫搬遷：名稱帶空白或標點的物件會讓匯入回 `toc_unparseable`
+
+- `references/supabase-to-dedicated-db.md` §2 新增第 11 項：查出名稱帶空白、標點或以數字開頭的物件、名稱有非英文字的函式，以及 policy、trigger、約束、rule 上的註解（不論名稱都會被拒）。Supabase Dashboard 的 policy 範本名稱帶空白，很多專案都會中。
+  - policy、trigger、約束、索引這類只在本機副本改名、刪註解，不動 Supabase。
+  - 表、函式、型別的名稱 App 會用到，平台確認修正上線前不切換。
+  - 平台分兩段修正（policy 這類物件與註解；表、索引、函式這類物件），各給一句問平台的話；只有第一段上線時，policy 這類物件與註解不用處理。
+  - 查詢把兩段都上線後仍會被拒的名稱（開頭或結尾是空白、有 `\` 或看不見的控制字元）標成種類結尾是 `!`。policy、trigger、約束、索引這類的，改名的 SQL 也會改；表、函式、型別的要問平台。
+  - PK、唯一、排除約束背後的索引不列出，它們跟著約束改名。
+- §3 第 1 項的清理指令加上刪註解與改名的兩行，第一段沒上線時，只查到註解的也要跑；§5 第 6 步與 §9 補上這個原因。
 ## 1.85.0
 
 ### 工作區 `config.json` 的 `email` 空白不再被當成缺欄位

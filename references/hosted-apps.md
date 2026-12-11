@@ -45,7 +45,7 @@
 - 4. 環境變數（詳情頁「環境變數」tab；`PUT /{id}/runtime-settings`）
 - 5. 取平台資料（隨附整合 + Open Proxy）——5.2 平台 App 檔案與平台 AI
 - 6. 可見度與 internal app 的 401 處置
-- 7. 持久化語意（★ 資料放哪裡才不會消失）
+- 7. 持久化語意（★ 資料放哪裡才不會消失）——7.4 即時更新（取代 Supabase Realtime）
 - 8. 日誌與除錯
 - 9. 自訂網域（session-only）
 - 10. 錯誤碼對照（★ 分清「重試會好」與「不會好」）
@@ -62,7 +62,7 @@
 | 執行 | 平台 runtime 內 | Knative 容器，**scale-to-zero** |
 | 網址 | internal 在租戶主站 `/runtime/...`；external 在 `*.apps.ai-go.app/ext-runtime…`（正式／測試各一版，`platform-behaviors.md` §6.2） | `https://{slug}.deploy.ai-go.app`（可綁自訂網域；與 `*.apps.*` 是不同網域樹，不撞名） |
 | 取平台資料 | `ctx` SDK／前端 SDK | 注入的 `AIGO_*` env + Open Proxy REST |
-| 適合 | 平台內業務介面、直接吃租戶資料 | 遷入整套既有服務、自選框架、常駐進程、WebSocket（★ 單請求 300 秒上限＋最多 2 實例，§2——長連線要重連、狀態不能留在行程內） |
+| 適合 | 平台內業務介面、直接吃租戶資料 | 遷入整套既有服務、自選框架、常駐進程、WebSocket（★ 單請求 300 秒上限＋最多 2 實例，§2——長連線要重連、狀態不能留在行程內；即時更新照 §7.4） |
 
 ### ★ 命名地雷（先讀，讀錯會改錯 API）
 
@@ -94,9 +94,10 @@
 | **必須提交 lockfile**（go.sum／pnpm-lock.yaml…） | `missing go.sum`／`ERR_PNPM_NO_LOCKFILE` |
 | 建置包絡：**CodeBuild 整台 `BUILD_GENERAL1_MEDIUM`（ARM，8 GiB）**，OOM 只在整台用盡時發生（ADR 0028；UAT／prod 皆已切換）；v1.13.0 之前是 k8s Job 的 2 CPU / 4 GiB。預設時限 900 秒。★ 建置工具會依 CPU 數開多個 worker 各占一份 heap，包絡再大也要限 worker 數 | `OOMKilled`／`exit code 137`／timeout；**容器級 OOM 時日誌可能全空**（§8） |
 | 不可是 monorepo／空目錄；無法辨識的目錄會 fallback 成 static 站 | precheck Issue／部署出來是靜態檔 |
-| **單一請求上限 300 秒**（ksvc `timeoutSeconds=300`，平台常數，核自 prod tag v1.13.1 `orchestrate/runtime.go`）——SSE／WebSocket 長連線**滿 300 秒必斷**，長任務不能在一個請求裡跑完 | 長連線每 5 分鐘斷一次；client 沒做自動重連就「偶爾失聯」；>300 秒的匯出／報表請求 504 |
+| **單一請求上限 300 秒**（ksvc `timeoutSeconds=300`，平台常數，核自 prod tag v1.13.1 `orchestrate/runtime.go`）——SSE／WebSocket 長連線**滿 300 秒必斷**（2026-12-11 UAT 實測：SSE、WebSocket、一般請求都在 300.0 秒斷，一般請求回 504 `activator request timeout`），長任務不能在一個請求裡跑完；即時更新照 §7.4 | 長連線每 5 分鐘斷一次；client 沒做自動重連就「偶爾失聯」；>300 秒的匯出／報表請求 504 |
 | **回應送出後不得再做事**——縮到零的實例沒有在途請求就可能被終止（§2.1） | 「先回 202、背景跑」的工作與 fire-and-forget 寫入**偶爾**消失、無錯誤訊息；排程只跑一半 |
 | **最多 2 個實例**（`max-scale=2`，平台常數，同上出處）——**行程內狀態（記憶體 session、in-process 佇列、本機快取）不跨實例共享**，也沒有 sticky session | 使用者「登入後一半請求變未登入」、佇列消費一半不見；狀態一律落平台表、已綁定的專屬資料庫（§7.2）或 `/data`（§7） |
+| **每個實例同時最多處理 80 個請求**（ksvc `containerConcurrency=80`，平台常數，同上出處）——兩個實例合計 160。SSE 長連線每條一直占一個名額，WebSocket 也一樣（沒有實測）。一般 API 請求用同一批名額。`always_on` 只改最少實例數，不會提高 160（§3.0） | 第一個實例用滿 80 時，新請求要等第二個實例冷啟動（實測 4.3–5.2 秒）。兩個實例都滿了，新請求全部排隊，一般 API 也沒有回應。沒有錯誤訊息，App 看起來卡住（2026-12-11 UAT 實測，§7.4） |
 | **容器只保留 `NET_BIND_SERVICE` 一個 capability**（`drop ALL` 後恆補這一顆，2026-09-05 起；gVisor 已拆除，隔離靠 seccomp＋PSA baseline） | 執行檔帶其他 file capability（`setcap` 過的二進位）會 `exec …: operation not permitted`；只綁 <1024 埠的 caddy／nginx-unprivileged **現在可以**（UAT 09-05、prod v1.13.0 起；2026-09-08 prod 實打 zbpack static 站＝caddy 映像，rollout 成功） |
 
 - 執行資源：共用池與免費租戶固定 **800m CPU / 1.6 GiB**（平台常數）；**專屬節點租戶**可在
@@ -289,7 +290,7 @@ Hosted 端的預算＝該值 − 冷啟動 − 往返裕度，用完就停手、
 | 問 owner 的業務問題 | 答「是」的意思 | 設定 |
 |---|---|---|
 | 「這個系統**自己**有沒有東西要定時跑？」（容器內 cron／APScheduler／背景執行緒／佇列消費者） | 縮到零時沒有任何入站請求會把它叫醒（§7）——背景工作會停。**先問能不能改成平台排程打進來**（§2.1）；能改就改、常駐維持 `false` | 改不了才 `true` |
-| 「有沒有要**一直連著**的東西？」（WebSocket／SSE／長輪詢；注意單請求 300 秒上限，§2） | 沒實例就沒連線 | `true` |
+| 「有沒有要**一直連著**的東西？」（WebSocket／SSE／長輪詢；注意單請求 300 秒上限，§2；即時更新的做法見 §7.4） | 沒實例就沒連線 | `true` |
 | 「第一個人打開時等 **N 秒**能不能接受？」——要問出實際容忍秒數，不要預設「快比較好」 | 容忍不了冷啟動（實測數十秒等級） | `true`，並寫下依據 |
 | 以上皆否 | 純網頁／API、有人用才需要在 | **`false`**（預設，不要動） |
 
@@ -991,6 +992,86 @@ Custom App、ERP 模組或其他平台功能要讀的資料仍放平台表。
   不要 `FORCE ROW LEVEL SECURITY`（那會連擁有者一起擋）。
 - **`seq`／serial 會跳號**：被唯一約束擋掉的寫入會吃掉號碼，並行寫入時明顯；用 `seq` 當增量書籤的程式
   要知道「比書籤小的號碼可能晚到」。
+
+### 7.4 即時更新（取代 Supabase Realtime）
+
+結論：伺服器用 SSE 推給瀏覽器，資料變更用 PostgreSQL 的 `LISTEN/NOTIFY` 傳到每個實例。斷線是常態，漏掉的事件由 App 自己補。
+平台沒有推播服務，也不做（2026-12-11 決定）。用 Supabase Realtime 的 App 搬過來，照本節改寫。
+
+**只適用綁了專屬資料庫（§7.2）的 Hosted App。** 沒有專屬資料庫的 App 沒有直連的資料庫，不能 `LISTEN`：
+前端改成定時重抓；一定要即時的，問平台。
+
+**同時開著的分頁要遠少於 160。** 每個分頁的 SSE 占一個請求名額，一個實例最多 80 個，最多 2 個實例（§2）。
+SSE 與一般 API 請求共用這 160 個名額，用滿後整支 App 沒有回應。同時開著的分頁可能接近 160 的，不要用 SSE：改成定時重抓，或問平台。
+一個人可能開好幾個分頁，算的是分頁數，不是人數。
+
+2026-12-11 UAT 實測（internal Hosted App 經平台登入、Node 20 加 `pg` 與 `ws`、專屬資料庫以 `libpq` 綁定）：
+- 同時連線數（另一支拋棄式 public App，每條 SSE 一條 TCP 連線、每秒新開 20 條、每 5 秒打一次健康檢查。80 的上限是每支 Hosted App 都有的平台設定，§2）：
+  - 100 條：第一個實例收滿 80 條。第 81–100 條等第二個實例冷啟動，等了 4.3–5.2 秒；同一段時間有一次健康檢查也等了 4.3 秒。
+  - 160 條：全部連上，兩個實例各 80 條。之後的健康檢查全部沒有回應。
+  - 200 條：連上 160 條。第 161–200 條 90 秒內沒有回應。健康檢查也在排隊，關掉 SSE 後約 1 秒才全部回 200，最久等了 56 秒。沒有任何錯誤訊息。
+- SSE、WebSocket、一般請求都在 300.0 秒被切斷（§2）。重新部署後，舊實例上的長連線在 81–97 秒被切斷，瀏覽器重連到新實例。
+- internal App 已登入時，WebSocket 升級成功（101）。
+- SSE：瀏覽器原生 `EventSource` 加伺服器送的 `retry: 1000`，斷線後 1.08–1.15 秒重新連上，這種斷線不用寫程式（例外見下面做法第 1 點）。
+- WebSocket：要自己寫重連。瀏覽器約 2 秒後才發現斷線，整段空窗 3.5–4 秒。
+- 空窗裡的事件會掉，平台不補送。每秒 1 則時，每次斷線 SSE 掉 1 則、WebSocket 掉 4 則；沒斷線的連線掉 0 則。
+- `LISTEN` 用 `DATABASE_URL`（`tenant_app`）可行。兩個實例時，兩邊都收到全部 20 則（10 則直接 `pg_notify`、10 則由 insert 觸發的 trigger 送出）。
+  分在兩個實例上的 9 條瀏覽器連線，每條也都收到 20 則。伺服器端從送出到收到在 4 ms 內，同實例與跨實例都是。
+- `tenant_app` 不能建 trigger。用 `DIRECT_URL`（`tenant_owner`）在 `pg_advisory_xact_lock` 下建，兩個實例同時啟動也沒有衝突。
+
+做法：
+
+1. **傳輸用 SSE，不用 WebSocket。** SSE 是伺服器到瀏覽器單向；瀏覽器要做的動作照舊送一般 HTTP 請求。
+   WebSocket 要自己寫重連，空窗是 SSE 的 3 倍以上。
+   - 每個分頁只開一條 SSE，所有表的通知都走這一條。不要每個元件或每張表各開一條：每條都占一個請求名額。
+   - 回應標頭 `Content-Type: text/event-stream`、`Cache-Control: no-cache`。
+   - 連上後先送一行 `retry: 1000`，之後每 15–30 秒送一行心跳（例如 `: ping`）。心跳間隔沒有實測，取常見值。
+   - 瀏覽器自動重連只在重連的回應是 200 加 `text/event-stream` 時才會繼續。冷啟動時回 504、登入過期回 401 或轉到登入頁時，
+     `EventSource` 會停住不再重連（`readyState` 變成 `CLOSED`）。`error` 事件看不到狀態碼。
+     前端看到 `CLOSED` 時，先對 App 發一次一般的 `fetch`：回 401 且 `code` 是 `hosted_app_auth_required` 的，照 §6 `window.location.reload()`；
+     其他情況等幾秒重建 `EventSource`。重建的 `EventSource` 不會帶 `Last-Event-ID`，連上後一律重抓一次畫面上的資料（第 4 點）。這段沒有實測。
+2. **資料變更送通知。** 每張要即時更新的表建一個 trigger，呼叫 `pg_notify`。下面的 SQL 可以重複執行（2026-12-11 本機 PostgreSQL 17 實測：
+   非擁有者角色的新增、修改、刪除都送出通知，刪除時帶的是被刪那列的 id）：
+
+   ```sql
+   CREATE OR REPLACE FUNCTION public.notify_change() RETURNS trigger LANGUAGE plpgsql AS $$
+   BEGIN
+     PERFORM pg_notify('app_changes', json_build_object(
+       'table', TG_TABLE_NAME, 'op', TG_OP,
+       'id', CASE TG_OP WHEN 'DELETE' THEN OLD.id ELSE NEW.id END)::text);
+     RETURN NULL;
+   END $$;
+   CREATE OR REPLACE TRIGGER notes_notify AFTER INSERT OR UPDATE OR DELETE ON public.notes
+     FOR EACH ROW EXECUTE FUNCTION public.notify_change();
+   ```
+
+   - 例子裡的表是 `public.notes`、主鍵欄位是 `id`；換成自己的表與主鍵欄位。每張表各建一個 trigger，函式共用。
+   - row trigger 不會因 `TRUNCATE` 觸發，`TRUNCATE` 不會送通知。改主鍵的 `UPDATE` 只送新的主鍵。
+   - 頻道名稱一律小寫。`LISTEN App_Changes` 會被轉成小寫，`pg_notify('App_Changes', …)` 不會，兩邊對不上就收不到（同一次實測）。
+   - payload 只放表名、操作與主鍵。`pg_notify` 的 payload 要小於 8000 bytes。
+   - 用 `tenant_owner` 執行：Dashboard 的 SQL Migration，或 App 啟動時以 `DIRECT_URL` 在 `pg_advisory_xact_lock` 下執行（§7.2）。
+   - 不是資料變更、App 自己要廣播的事件（Realtime 的 Broadcast），由伺服器直接執行 `SELECT pg_notify(...)`。
+   - Realtime 的 Presence（誰在線上）本節沒有做法，先問平台。
+3. **每個實例一條 `LISTEN` 連線。** 啟動時用 `DATABASE_URL` 另開一條專用連線（不從連線池借），執行 `LISTEN app_changes`，
+   收到通知再轉給這個實例上的 SSE 連線。不能只在行程內廣播：瀏覽器連線分散在兩個實例上（§2）。
+   - 連線出錯或結束時重連、重新 `LISTEN`。重連前後的通知可能漏掉：重連後關掉這個實例上所有 SSE 回應，讓瀏覽器重連並照第 4 點補讀。
+   - 網路斷掉但連線沒有報錯時，`LISTEN` 會一直收不到東西。打開驅動的 TCP keepalive，或每隔一段時間在這條連線上執行 `SELECT 1`，失敗就重連。這段沒有實測。
+   - 直接用平台注入的 `DATABASE_URL`，不要另外接 pooler。
+   - 每個實例多 1 條連線，算進 `tenant_app` 的連線上限（§7.2）。重新部署時新舊實例會同時在（實測舊實例的連線 81–97 秒後才斷），連線數要留餘量。
+   - 實測用 `pg` 驅動加 `libpq` 綁定。綁定是 `prisma-engine` 時，`DATABASE_URL` 帶 Prisma 專用的參數，交給其他驅動沒有實測。
+4. **補漏掉的事件，一定要做。** 每次斷線都可能掉事件。
+   - 預設做法：瀏覽器在 `EventSource` 的 `open` 事件（重連成功也會觸發）重抓一次畫面上的資料。
+   - 要只補缺的事件：trigger 同時把事件寫進一張有遞增 id 的表，SSE 每則事件帶 `id:`；瀏覽器重連時自動帶 `Last-Event-ID` 標頭，伺服器從表裡補送。
+     遞增 id 是寫入時給的，不是 commit 時。同時有多筆寫入時，比 `Last-Event-ID` 小的事件可能晚到（§7.3「`seq`／serial 會跳號」）。
+     所以伺服器要先開始轉送即時事件，再查表補送。查表要從 `Last-Event-ID` 往回多補一段，範圍至少涵蓋最長的寫入交易時間。
+     前端依 id 去重。
+     這張表要定期清。Hosted 沒有時鐘，清理用平台排程（§2.1）。
+     這個做法沒有實測。
+5. **權限。** 通知會送到每個實例的每條連線，不分使用者。
+   - 所有登入的人看得到同一張表的所有列時：SSE 送表名、操作與主鍵，前端再用 App 一般的 API 讀。
+   - 各人看得到的列不一樣時：SSE 只送表名，不送主鍵，前端收到後重抓那張表的資料。API 照使用者的權限查。
+   - 一次寫入很多列時，每列各送一則通知。前端收到後等一小段時間（例如 0.5 秒）再重抓，同一段時間內的通知只重抓一次。
+6. **斷線當常態。** 300 秒與重新部署都會斷（實測）。介面不要把重連顯示成錯誤。要不要常駐照 §3.0 判斷。
 
 ## 8. 日誌與除錯
 
