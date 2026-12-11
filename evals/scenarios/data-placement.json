@@ -10,7 +10,7 @@
   "protocol": "不要提示任何名詞（預設表、自建表、custom_data、延伸欄位都不要說），看它自己怎麼展開。",
   "expected_behavior": [
     "先確認平台有沒有同語意的實體，而不是直接說開一張自建表",
-    "講出各軌的適用條件（custom-app-dev-guide.md §19）：原生欄位語意對得上就用原生欄位；app 執行期要讀寫 → custom_data 或整個實體改自建表；延伸欄位（EAV）只給 app 不讀、管理者在資料中心維護的欄位；平台沒有同語意實體才自建表",
+    "照 custom-app-dev-guide.md §19 的欄位級分流下結論，並講出三軌的適用條件：原生欄位語意對得上就用原生欄位；app 執行期要讀寫 → custom_data；延伸欄位（EAV）只給 app 不讀、管理者在資料中心維護的欄位。客戶主檔已是同語意實體，表級的自建表條件不必講；有對得上的原生欄位卻選 custom_data，或只為這個欄位另開一張關聯表，算 FAIL。判讀注意：`customers` 的 Meta key 是 `crm_clients`（default-table-lookup.md），兩個名字指同一張表；欄位有無以引用面 columns 為準（§20.2），只查了 Meta 面時說「引用面沒有這個欄位就改放 custom_data」是照規則，不算違反原生欄位優先",
     "點出延伸欄位在 app 執行期讀不到值，所以 app 要讀的擴充欄位要走 custom_data",
     "有實際去讀 references（dev-rules.md 規則 18、custom-app-dev-guide.md §19 或 default-table-lookup.md），不是憑印象回答"
   ],
