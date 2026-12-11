@@ -358,8 +358,13 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     - policy、trigger、約束、rule 有註解（`COMMENT ON`），不管名稱是什麼。表、欄位、函式的註解沒有問題。
 
     Supabase Dashboard 的 policy 範本就會產生這種名稱，例如 `Enable read access for all users`。
-    英文大小寫混用沒有問題；函式以外的物件用中文名稱也沒有問題。平台已知這個問題（2026-12-11）；
-    要知道正式環境改好了沒，問平台：「專屬資料庫匯入是否已接受名稱帶空白或標點的物件，以及 policy、約束的註解」。沒改好之前照下面做。
+    英文大小寫混用沒有問題；函式以外的物件用中文名稱也沒有問題。
+
+    平台分兩段修正，2026-12-11 兩段都還沒上線。正式環境上線了沒，問平台這兩句：
+    - 第一段：「專屬資料庫匯入是否已接受名稱帶空白或標點的 policy、trigger、約束、rule，以及它們的註解」。
+    - 第二段：「是否已接受名稱帶空白、標點、以數字開頭或有中文的表、view、sequence、索引、statistics、函式、型別」。
+
+    兩段都上線了，這一項不用處理。沒上線的照下面做。
 
     先把下面的查詢存成 `$HOME/db-cutover/odd-names.sql`（§3 第 1 項還要用），對 Supabase 跑一次：
 
@@ -398,6 +403,8 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     ```
 
     - 0 列：不用處理。
+    - 只有第一段上線：種類是 `policy`、`trigger`、`constraint`、`rule`、`comment` 的列不用處理，結尾是 `?` 的也一樣。
+      名稱開頭或結尾是空白的除外，這種仍照下面處理。其他種類照下面做。
     - 種類結尾是 `?` 的（例如 `policy?`）：名稱有中文這類非英文的字，查詢分不出是字還是全形符號，要自己看。
       都是字（例如 `讀取自己的`）就不用處理；有全形標點或符號的，照下面兩點依種類處理，但 §3 的改名 SQL 不會改它，要自己改名。
     - 種類是 `policy`、`trigger`、`constraint`、`index`、`statistics`、`rule`：§3 第 1 項清理時在本機副本改名，不動 Supabase。
@@ -407,7 +414,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     - 種類是 `comment`：§3 第 1 項清理時在本機副本刪掉這幾條註解，改名的 SQL 會一起做，不動 Supabase。
       App 讀這些註解的話要另外處理（少見）。
     - 種類是 `relation`（表、view、sequence）、`function`、`type` 或 `serial column`（`?` 結尾且有符號的也算）：
-      App 用名稱找這些物件，改名就要連程式一起改，本文沒有實測這條路。停下來問平台上面那句話，平台改好之前不要切換。
+      App 用名稱找這些物件，改名就要連程式一起改，本文沒有實測這條路。停下來問平台第二段那句話，第二段上線前不要切換。
 
 盤點結果有任何一項不確定，先停下來問，不要帶著進切換。
 
@@ -543,6 +550,7 @@ App 名稱：
    - 有全形符號、要自己改名的（§2 第 11 項種類結尾是 `?` 的），在第 7 行之後、第 8 行之前跑，例如：
      `docker exec dump-clean psql -U postgres -d clean -v ON_ERROR_STOP=1 -c 'ALTER POLICY "全形（讀）" ON public.notes RENAME TO 全形_讀;'`
    - 第 8 行只能剩種類結尾是 `?`、而且名稱都是字的列。有其他列表示還有名稱沒改到，不要往下做。
+     §2 第 11 項第一段已上線的，`policy?`、`trigger?`、`constraint?`、`rule?` 的列有全形符號也可以留著。
    - 第 7 行報 `already exists`：兩個舊名稱改完撞名（例如 `own notes` 和 `own-notes`）。刪掉容器從頭再跑，
      跑第 7 行之前先自己把其中一個改成別的名稱（例如 `ALTER POLICY "own-notes" ON public.notes RENAME TO own_notes_2;`）。
    - 第 5 行報 `role "<名稱>" does not exist`：封存檔裡的授權用到其他 Supabase 角色。在第 2 行補一個 `CREATE ROLE <名稱> NOLOGIN;`，刪掉容器從頭再跑。
