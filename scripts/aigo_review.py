@@ -81,6 +81,110 @@ def fetch_app_crons(base_url: str, token: str, app_id: str = "") -> list[dict]:
         return None
 
 
+def fetch_table_consumers(base_url: str, token: str, tables: list[str],
+                          exclude_app_id: str = "") -> dict | None:
+    """列出同租戶還有哪些 app 登記引用了指定的表（★ 規則 37 (a)，改定義前的盤點）。
+
+    做法：`GET /api/v1/builder/apps`（列表，不含 VFS）→ 逐一 `GET /api/v1/refs/apps/{app_id}`。
+    `tables` 用引用面的表名（`GET /refs/apps/{app_id}` 回的 `table_name`），它不一定等於 Meta key。
+    `exclude_app_id` 給本 app 的 id 或 slug。
+    回傳 {"consumers": {表名: [{"app_id", "name", "slug", "is_manager"}]},
+          "unreadable": [{"app_id", "name", "status"}], "apps_checked": N}；
+    **None＝app 清單取不到**——不等於「沒有別的 app 在用」，照實回報沒查到。
+    `unreadable` 是清單裡有、引用卻讀不到的 app（`status` 是 HTTP 狀態碼，連線失敗為 None），同樣算沒查到。
+
+    ★ 四個限制，回報時要講：
+    - 只列得出**登記過 Data Reference** 的 Custom App。Hosted App 的引用掛在隨附整合上
+      （`hosted-apps.md` §5），不在這份清單；接 API 或匯出檔的外部系統也不在；
+      經私有別名（Hosted App `http://<slug>`、Custom App `http://ca-<slug>`）直接呼叫本 app 的同租戶 app 也不在，要讀呼叫端的程式與環境變數，或問用戶。
+    - **自建表零命中不是結論**：租戶還沒切到擋下模式時，沒登記引用也讀得到
+      （`data-center.md` §7、§7.5）——仍要照 `data-center.md` §11.4 逐 app 掃程式。
+    - 只涵蓋**本帳號看得到**的 app。
+    - 登記了引用不代表程式真的用到那個欄位——有命中的再取該 app 的 VFS，
+      用 `scan_table_references()` 找出用到的地方。
+    列表實測（2026-12-11）回傳純陣列、不分頁；回傳是帶 `items` 的物件時只讀 `items`。
+    """
+    import httpx
+    headers = {"Authorization": f"Bearer {token}"}
+    fetch_errors = (httpx.HTTPError, httpx.InvalidURL, ValueError)
+    try:
+        resp = httpx.get(f"{base_url}/api/v1/builder/apps", headers=headers, timeout=60)
+        resp.raise_for_status()
+        apps = resp.json()
+        if isinstance(apps, dict):
+            apps = apps.get("items")
+        if not isinstance(apps, list):
+            return None
+    except fetch_errors:
+        return None
+
+    if isinstance(tables, str):
+        tables = [tables]
+    consumers: dict[str, list[dict]] = {t: [] for t in tables if t}
+    unreadable: list[dict] = []
+    checked = 0
+    exclude = str(exclude_app_id or "")
+    for app in apps:
+        if not isinstance(app, dict):
+            continue
+        app_id = str(app.get("id") or "")
+        if not app_id or (exclude and exclude in (app_id, str(app.get("slug") or ""))):
+            continue
+        try:
+            r = httpx.get(f"{base_url}/api/v1/refs/apps/{app_id}", headers=headers, timeout=30)
+            r.raise_for_status()
+            refs = r.json()
+            if isinstance(refs, dict):
+                refs = refs.get("items")
+            if not isinstance(refs, list):
+                raise ValueError("unexpected refs payload")
+        except httpx.HTTPStatusError as e:
+            unreadable.append({"app_id": app_id, "name": app.get("name"),
+                               "status": e.response.status_code})
+            continue
+        except fetch_errors:
+            unreadable.append({"app_id": app_id, "name": app.get("name"), "status": None})
+            continue
+        checked += 1
+        seen: set[str] = set()
+        for ref in refs:
+            table = ref.get("table_name") if isinstance(ref, dict) else None
+            if table in consumers and table not in seen:
+                seen.add(table)
+                consumers[table].append({
+                    "app_id": app_id, "name": app.get("name"), "slug": app.get("slug"),
+                    "is_manager": app.get("is_manager"),
+                })
+    return {"consumers": consumers, "unreadable": unreadable, "apps_checked": checked}
+
+
+def format_table_consumers(result: dict | None) -> str:
+    """把 fetch_table_consumers() 的結果格式化成回報用的文字。"""
+    if result is None:
+        return "⚠️ 取不到租戶的 app 清單——沒查到，不等於沒有別的 app 在用這些表。"
+    checked = result.get("apps_checked", 0)
+    unreadable = result.get("unreadable", [])
+    lines = [f"🔗 其他 app 的引用（查了 {checked} 個 app，另有 {len(unreadable)} 個讀不到）"]
+    if not checked and unreadable:
+        lines.append("  ⚠️ 沒有任何 app 的引用讀得到——沒查到，不等於沒有別的 app 在用這些表。")
+    else:
+        for table, apps in result.get("consumers", {}).items():
+            if not apps:
+                tail = f"（另有 {len(unreadable)} 個 app 沒查到）" if unreadable else ""
+                lines.append(f"  {table}：查到的 {checked} 個 app 都沒有登記引用{tail}")
+                continue
+            lines.append(f"  {table}：{len(apps)} 個 app")
+            for a in apps:
+                tail = "（本帳號不是管理者，不能改）" if a.get("is_manager") is False else ""
+                lines.append(f"    - {a.get('name')} [{a.get('app_id')}]{tail}")
+    for u in unreadable:
+        why = f"HTTP {u.get('status')}" if u.get("status") else "連線失敗"
+        lines.append(f"  ⚠️ {u.get('name')} [{u.get('app_id')}] 的引用讀不到（{why}）——這個 app 沒查到")
+    lines.append("  ⚠️ 自建表沒登記引用也可能讀得到，零命中不是結論——照 data-center.md §11.4 逐 app 掃。")
+    lines.append("  ⚠️ 清單不含 Hosted App、本帳號看不到的 app、外部系統，以及經私有別名直接呼叫本 app 的 app，這些要另外問用戶。")
+    return "\n".join(lines)
+
+
 def analyze_vfs(vfs_state: dict) -> dict:
     """分析 VFS 結構"""
     files_info = []

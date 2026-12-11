@@ -87,5 +87,10 @@
 `scripts/aigo_review.py` 的 `review_app()` 一次做完 VFS 分析 + 步驟 6／7 的租戶級盤點，
 `format_review_report(app_info, analysis, custom_tables, crons)` 輸出完整報告。
 
+要改既有 app 的算法、狀態判斷或欄位時，另外跑 `fetch_table_consumers(base_url, token, tables, exclude_app_id)`
+（`format_table_consumers()` 輸出文字）：列出同租戶還有哪些 app 登記引用了同一張表。它不在 `review_app()` 裡，
+因為要逐一讀每個 app 的引用（2026-12-11 實測 25 個 app：兩次分別是 12 秒與 56 秒）。回 `None` 與 `unreadable` 裡的 app 都是沒查到，不是沒有；
+自建表零命中也不是結論。用法與限制見 `dev-rules.md` 規則 37。
+
 > ⚠️ `fetch_custom_tables()` 取不到時回**空清單**（權限不足／端點異常）。
 > 空清單不等於「租戶沒有表、可以放心建新的」——要先確認是真的沒有。
