@@ -1016,28 +1016,46 @@ Custom App、ERP 模組或其他平台功能要讀的資料仍放平台表。
    WebSocket 要自己寫重連，空窗是 SSE 的 3 倍以上。
    - 回應標頭 `Content-Type: text/event-stream`、`Cache-Control: no-cache`。
    - 連上後先送一行 `retry: 1000`，之後每 15–30 秒送一行心跳（例如 `: ping`）。心跳間隔沒有實測，取常見值。
-   - 每則事件帶 `id:`（第 4 點）。
-2. **資料變更送通知。** 在表上建 `AFTER INSERT OR UPDATE OR DELETE` 的 trigger，呼叫
-   `pg_notify('<頻道>', json_build_object('table', TG_TABLE_NAME, 'op', TG_OP, 'id', <主鍵>)::text)`。
+   - 瀏覽器自動重連只在重連的回應是 200 加 `text/event-stream` 時才會繼續。冷啟動時回 504、登入過期回 401 或轉到登入頁時，
+     `EventSource` 會停住不再重連（`readyState` 變成 `CLOSED`）。前端在 `error` 事件裡看到 `CLOSED` 時，等幾秒自己重建 `EventSource`；
+     登入過期的，請使用者重新登入。這段沒有實測。
+2. **資料變更送通知。** 每張要即時更新的表建一個 trigger，呼叫 `pg_notify`。下面的 SQL 可以重複執行（2026-12-11 本機 PostgreSQL 17 實測：
+   非擁有者角色的新增、修改、刪除都送出通知，刪除時帶的是被刪那列的 id）：
+
+   ```sql
+   CREATE OR REPLACE FUNCTION public.notify_change() RETURNS trigger LANGUAGE plpgsql AS $$
+   BEGIN
+     PERFORM pg_notify('app_changes', json_build_object(
+       'table', TG_TABLE_NAME, 'op', TG_OP,
+       'id', CASE TG_OP WHEN 'DELETE' THEN OLD.id ELSE NEW.id END)::text);
+     RETURN NULL;
+   END $$;
+   CREATE OR REPLACE TRIGGER notes_notify AFTER INSERT OR UPDATE OR DELETE ON public.notes
+     FOR EACH ROW EXECUTE FUNCTION public.notify_change();
+   ```
+
+   - 例子裡的表是 `public.notes`、主鍵欄位是 `id`；換成自己的表與主鍵欄位。每張表各建一個 trigger，函式共用。
+   - 頻道名稱一律小寫。`LISTEN App_Changes` 會被轉成小寫，`pg_notify('App_Changes', …)` 不會，兩邊對不上就收不到（同一次實測）。
    - payload 只放表名、操作與主鍵。`pg_notify` 的 payload 要小於 8000 bytes。
-   - trigger 與它的函式用 `tenant_owner` 建：Dashboard 的 SQL Migration，或 App 啟動時以 `DIRECT_URL` 在 `pg_advisory_xact_lock` 下冪等執行（§7.2）。
+   - 用 `tenant_owner` 執行：Dashboard 的 SQL Migration，或 App 啟動時以 `DIRECT_URL` 在 `pg_advisory_xact_lock` 下執行（§7.2）。
    - 不是資料變更、App 自己要廣播的事件（Realtime 的 Broadcast），由伺服器直接執行 `SELECT pg_notify(...)`。
    - Realtime 的 Presence（誰在線上）本節沒有做法，先問平台。
-3. **每個實例一條 `LISTEN` 連線。** 啟動時用 `DATABASE_URL` 另開一條專用連線（不從連線池借），執行 `LISTEN <頻道>`，
+3. **每個實例一條 `LISTEN` 連線。** 啟動時用 `DATABASE_URL` 另開一條專用連線（不從連線池借），執行 `LISTEN app_changes`，
    收到通知再轉給這個實例上的 SSE 連線。不能只在行程內廣播：瀏覽器連線分散在兩個實例上（§2）。
-   - 連線出錯或結束時重連、重新 `LISTEN`。重連前後的通知可能漏掉，重連後叫這個實例上的 SSE 連線都補讀一次（第 4 點）。
+   - 連線出錯或結束時重連、重新 `LISTEN`。重連前後的通知可能漏掉：重連後關掉這個實例上所有 SSE 回應，讓瀏覽器重連並照第 4 點補讀。
+   - 網路斷掉但連線沒有報錯時，`LISTEN` 會一直收不到東西。打開驅動的 TCP keepalive，或每隔一段時間在這條連線上執行 `SELECT 1`，失敗就重連。這段沒有實測。
    - 直接用平台注入的 `DATABASE_URL`，不要另外接 pooler。
-   - 每個實例多 1 條連線，算進 `tenant_app` 的連線上限（§7.2）。
+   - 每個實例多 1 條連線，算進 `tenant_app` 的連線上限（§7.2）。重新部署時新舊實例會同時在（實測舊實例的連線 81–97 秒後才斷），連線數要留餘量。
    - 實測用 `pg` 驅動加 `libpq` 綁定。綁定是 `prisma-engine` 時，`DATABASE_URL` 帶 Prisma 專用的參數，交給其他驅動沒有實測。
-4. **補漏掉的事件，一定要做。** 每次斷線都可能掉事件。兩種做法擇一：
-   - 簡單的：瀏覽器在 `EventSource` 的 `open` 事件（重連成功也會觸發）重抓一次畫面上的資料。
-   - 精確的：trigger 同時把事件寫進一張有遞增 id 的表，SSE 的 `id:` 用這個 id。
-     瀏覽器重連時會自動帶 `Last-Event-ID` 標頭，伺服器從表裡補送比它大的事件。這張表要定期清。
+4. **補漏掉的事件，一定要做。** 每次斷線都可能掉事件。
+   - 預設做法：瀏覽器在 `EventSource` 的 `open` 事件（重連成功也會觸發）重抓一次畫面上的資料。
+   - 要只補缺的事件：trigger 同時把事件寫進一張有遞增 id 的表，SSE 每則事件帶 `id:`；瀏覽器重連時自動帶 `Last-Event-ID` 標頭，伺服器從表裡補送。
+     遞增 id 是寫入時給的，不是 commit 時，同時有多筆寫入時，比 `Last-Event-ID` 小的事件可能晚到（§7.3「`seq` 會跳號」）。
+     所以要先開始轉送即時事件、再查表，往回多補一段，前端依 id 去重。這張表要定期清，Hosted 沒有時鐘，用平台排程（§2.1）。這個做法沒有實測。
 5. **權限。** 通知會送到每個實例的每條連線，不分使用者。
-   - SSE 只告訴前端「哪張表的哪一列變了」，前端再用 App 一般的 API 讀；API 照使用者的權限查。
-   - 使用者不該知道存在的列，連主鍵都不要送：送之前以那條連線的使用者身分查一次，查得到才送。
-6. **斷線當常態。** 300 秒、重新部署、實例縮放都會斷。介面不要把重連顯示成錯誤。
-   App 有 SSE 連線時，§3.0 的「有沒有要一直連著的東西？」答「是」。
+   - 所有登入的人看得到同一張表的所有列時：SSE 送表名、操作與主鍵，前端再用 App 一般的 API 讀。
+   - 各人看得到的列不一樣時：SSE 只送表名，不送主鍵，前端收到後重抓那張表的資料。API 照使用者的權限查。
+6. **斷線當常態。** 300 秒與重新部署都會斷（實測）。介面不要把重連顯示成錯誤。要不要常駐照 §3.0 判斷。
 
 ## 8. 日誌與除錯
 

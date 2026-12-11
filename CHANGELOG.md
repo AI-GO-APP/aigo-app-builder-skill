@@ -7,7 +7,8 @@
   依據是 2026-12-11 UAT 實測：SSE、WebSocket、一般請求都在 300 秒斷，SSE 原生重連約 1.1 秒，兩個實例都收得到通知。
 - §2 的 300 秒規則、§3.0 的常駐問題補上實測與 §7.4 的指引。
 - `supabase-to-dedicated-db.md`：Realtime 不再是「不適用」，改照 §2 第 13 項導到 `hosted-apps.md` §7.4；Presence、Edge Functions 仍先問平台。
-- `migration-workflow.md` §2.0、`troubleshooting.md`、`SKILL.md` 的索引跟著改。
+- `supabase-to-dedicated-db.md` 的不適用範圍寫清楚：瀏覽器端 `.from(`、`.rpc(` 仍不適用，只用 `.channel(` 訂閱的照第 13 項。
+- `migration-workflow.md` §2.0、`troubleshooting.md`、`resources/project_deconstruction_template.md`、`SKILL.md` 的索引跟著改。
 
 ## 1.86.0
 
