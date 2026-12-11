@@ -162,7 +162,7 @@
 | 純前端 × 公開 web 資產（官網、電商 storefront） | **Hosted App**（zbpack 任意棧含靜態站、`hosted-apps.md` §9 綁自訂網域）——Custom App 的 `/runtime` 網址＋HashRouter 做不了 SEO 與自有網域，`/pub` 只適合少數公開頁，不承載整個公開站 |
 | 有後端、可改寫 | **Custom App**（後端邏輯改寫成 Server Action）；用戶明確不願重構 → 改判 Hosted App |
 | 有後端、整搬 | **1..n 個 Hosted App**（整套原始碼進容器） |
-| BaaS 為後端、瀏覽器直連 | **Hosted App 整搬**（Custom 重寫要 §2.3 可移植性核對**全部**過，實務上不會過）；**資料層：待平台決議**——規則 32 的兩個落點（平台表、專屬資料庫）都不涵蓋以 BaaS Auth 為基礎的 RLS、瀏覽器直連的 Data API 與 DB 內排程（§2.0 第 4 類）；登入維持原本的 BaaS Auth 不受此限（§2.4.5） |
+| BaaS 為後端、瀏覽器直連 | **Hosted App 整搬**（Custom 重寫要 §2.3 可移植性核對**全部**過，實務上不會過）；**資料層：逐項看**——以 `auth.uid()` 為基礎的 RLS 照 `supabase-to-dedicated-db.md` §2 第 12 項改寫；瀏覽器直連的 Data API 與 DB 內排程，規則 32 的兩個落點都不涵蓋（§2.0 第 4 類）；登入照 §2.4.5 |
 
 - stack 形狀給的是**預設值**，最終仍要向用戶確認——特別是「可改寫」與
   「整搬」的邊界：改寫工作量（§2.3 可移植性核對）攤開後用戶不買單，就改判整搬。
