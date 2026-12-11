@@ -107,14 +107,14 @@
 > 可移植性核對逐項攤開（Tailwind、檔案路由、數十顆 npm 依賴、>500 檔，實務上不會過）。
 > **預設走向是 Hosted App 整搬**（§2.1 問題二已列）。
 >
-> **資料層是待決事項，計畫裡不要先承諾任何一條路**：這一型的資料層需要 BaaS 的 RLS（以 Auth 發的 JWT 判斷權限）、
-> SQL function、DB 內排程與瀏覽器直連的 Data API。專屬資料庫的搬遷流程（`supabase-to-dedicated-db.md`）
-> 只處理以連線字串直連（或後端用 secret 金鑰呼叫 Data API、可以先改成直連的）、只用 `public` schema 的 App，
-> **用到 Auth、Storage、Realtime、Edge Functions，或在瀏覽器端以 `supabase-js`／REST 讀寫的不適用**；
-> 平台表也接不住這些機制 ⇒ 規則 32 的兩個落點都**不涵蓋**這一型。
+> **資料層要逐項看，計畫裡不要先承諾任何一條路**：這一型的資料層靠 BaaS 的 RLS（以 Auth 發的 JWT 判斷權限）、
+> SQL function、DB 內排程與瀏覽器直連的 Data API。方向已定：Supabase 整個退場（`dev-rules.md` 規則 32）。
+> 專屬資料庫的搬遷流程（`supabase-to-dedicated-db.md`）接得住的：以連線字串直連、後端用 secret 金鑰呼叫 Data API（先改成直連）、
+> 只用 `public` schema 的 App；用 `auth.uid()` 的 RLS 改寫、登入換成 AI GO 登入（§2 第 12 項）；Storage 暫留 Supabase 當過渡（§2 第 13 項）。
+> **接不住的**：在瀏覽器端以 `supabase-js`／REST 讀寫、Realtime、Edge Functions、DB 內排程（§2 第 13 項）。
+> 平台表也接不住這些機制 ⇒ 有這幾種的，規則 32 的兩個落點都**不涵蓋**。
 > builder 的動作是**把這個落差連同證據當成平台／PO 的決議事項提出來**，不是自己選一條、也不是改規則 32。
-> 待決的是**資料層**（RLS、SQL function、DB 內排程、瀏覽器直連）。**登入本身**維持原本的 BaaS Auth 是正當選項
-> （§2.4.5、`member-admin.md` §7.1），不必等這個決議。
+> 登入不必等這個決議：照 §2.4.5。
 >
 > **前置步驟：先取正式庫的 schema-only dump**（是前置，不是建議）。「拿 repo 裡的 migration
 > 重建一份 schema」在這一型會失敗：某遷入案（2026-09-22 實踩）211 支手動貼上去的 migration 裡，
@@ -162,7 +162,7 @@
 | 純前端 × 公開 web 資產（官網、電商 storefront） | **Hosted App**（zbpack 任意棧含靜態站、`hosted-apps.md` §9 綁自訂網域）——Custom App 的 `/runtime` 網址＋HashRouter 做不了 SEO 與自有網域，`/pub` 只適合少數公開頁，不承載整個公開站 |
 | 有後端、可改寫 | **Custom App**（後端邏輯改寫成 Server Action）；用戶明確不願重構 → 改判 Hosted App |
 | 有後端、整搬 | **1..n 個 Hosted App**（整套原始碼進容器） |
-| BaaS 為後端、瀏覽器直連 | **Hosted App 整搬**（Custom 重寫要 §2.3 可移植性核對**全部**過，實務上不會過）；**資料層：待平台決議**——規則 32 的兩個落點（平台表、專屬資料庫）都不涵蓋以 BaaS Auth 為基礎的 RLS、瀏覽器直連的 Data API 與 DB 內排程（§2.0 第 4 類）；登入維持原本的 BaaS Auth 不受此限（§2.4.5） |
+| BaaS 為後端、瀏覽器直連 | **Hosted App 整搬**（Custom 重寫要 §2.3 可移植性核對**全部**過，實務上不會過）；**資料層：逐項看**——以 `auth.uid()` 為基礎的 RLS 照 `supabase-to-dedicated-db.md` §2 第 12 項改寫；瀏覽器直連的 Data API 與 DB 內排程，規則 32 的兩個落點都不涵蓋（§2.0 第 4 類）；登入照 §2.4.5 |
 
 - stack 形狀給的是**預設值**，最終仍要向用戶確認——特別是「可改寫」與
   「整搬」的邊界：改寫工作量（§2.3 可移植性核對）攤開後用戶不買單，就改判整搬。
@@ -276,7 +276,8 @@
 
 ### 2.4.5 使用者與登入的落點
 
-登入方式二選一，遷入計畫要寫明選哪一種（**不預設引導**；正本 `member-admin.md` §7.1）：
+登入方式二選一，遷入計畫要寫明選哪一種（**不預設引導**；正本 `member-admin.md` §7.1）。
+原系統用 Supabase Auth 的例外：目標是 AI GO 登入，Supabase Auth 只當過渡（`member-admin.md` §7.1）：
 
 - **維持原系統自己的登入**：app 照舊自己認人，使用者不必有 AI GO 帳號。
 - **選用 AI GO 登入**：原系統的 `users` 表不搬進 AI GO，先過「租戶成員＋app 角色」這道門，app 自己的名單是第二道，

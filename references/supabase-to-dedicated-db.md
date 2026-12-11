@@ -4,15 +4,18 @@
 > AI GO 專屬資料庫（一租戶一顆 PostgreSQL 17），要把資料搬進去並讓 App 改連專屬資料庫。
 > App 在**後端**用 `supabase-js`／REST（Data API）配 secret（service role）金鑰讀寫 `public` 的表，也適用：
 > 先把那些呼叫改寫成直連，切換前部署上線（§2 第 10 項），其餘照本文做。
+> **方向**：Supabase 的功能都換成 AI GO 的功能，最後關掉 Supabase 專案。Auth 或 Storage 暫留 Supabase 只是過渡，要寫明什麼時候搬走。
+> App 用到 Supabase Auth 的，照 §2 第 12 項；用到 Storage、`pg_cron`、`pg_net` 的，照 §2 第 13 項。
 > **不適用**：資料要進平台表（Custom App、ERP 或其他平台功能要讀的資料，或租戶沒有專屬資料庫；`dev-rules.md` 規則 32、
-> `hosted-apps.md` §7.1）；來源不是 PostgreSQL；App 用到 Supabase 的
-> Auth、Storage、Realtime、Edge Functions，或在**瀏覽器端**用 anon／publishable 金鑰直接讀寫資料。
-> 這份只搬 `public` schema 的資料，那些功能要另外處理（檢查方式見 §2 第 3、10 項）。
+> `hosted-apps.md` §7.1）；來源不是 PostgreSQL；App 用到 Supabase 的 Realtime、Edge Functions，
+> 或在**瀏覽器端**用 anon／publishable 金鑰直接讀寫資料。
+> 這份只搬 `public` schema 的資料（檢查方式見 §2 第 3、10 項）。
 >
 > **來源**：2026-12-03～04 一個正式租戶的實際切換（48 張表、956 萬列、封存檔 2.1 GiB，停機 84 分鐘）
 > 與之前的 UAT 演練；2026-12-04 由第二個搬遷案對照後補上缺口，同日重跑一次第二個搬遷案的模擬再補，§3 第 4 項的小表數字另有一次本機測試。
 > 2026-12-10 用一個 Supabase 專案在 UAT 完整模擬一次搬遷（20 張表、48 萬列），補上 §2 第 8、9 項、§3 第 1 項的例外與清理、§4 的部署時機、§5 第 6、8 步。
 > 同日再用一個在後端以 Data API 讀寫的 App 模擬一次（同樣 20 張表、48 萬列），補上 §2 第 10 項與 §5 第 6 步的 `outcome_unknown`。
+> 2026-12-11 用 UAT 與本機測試補上 §2 第 12、13 項：改用 AI GO 登入的 App 在 UAT 實測通過；Auth、Storage 暫留 Supabase 的做法在本機實測。
 > 標「實測」的數字出自第一次切換，換一顆庫會不同。
 
 ## 目錄
@@ -126,10 +129,13 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
      都是權限造成的，正常。有沒有裝看上面的 `installed_version` 即可。
 
    用到白名單以外的，寫進 §2.2 清單第 4 項問平台；
-   `pg_cron` 這類 Supabase 內的排程不會跟著搬。
+   `pg_cron` 這類 Supabase 內的排程不會跟著搬（第 13 項）。
 3. **`public` 以外的東西**：匯出只帶 `public`。`auth`、`storage`、`vault` 這些 schema 每個 Supabase 專案都有，
    存在不代表有在用，要看裡面有沒有資料：`auth.users` 與 `storage.objects` 的列數、`pg_publication_tables`
-   （Realtime）、有沒有外鍵從 `public` 指到其他 schema。任何一項不是 0 就屬於「不適用」，先停下來。
+   （Realtime）、有沒有外鍵從 `public` 指到其他 schema。
+   - `auth.users` 不是 0，或外鍵指到 `auth.users`：照第 12 項。
+   - `storage.objects` 不是 0：照第 13 項。
+   - Realtime 的 publication 不是 0，或外鍵指到 `auth`、`storage` 以外的 schema：不適用，先停下來。
 4. **RLS 與角色**。專屬資料庫也有 `anon`、`authenticated`、`service_role` 三個角色，但都不能登入，
    主要是讓匯入時給它們的授權與 policy 有對象可掛（§5 第 8 步）。例外是 `authenticated`：
    專屬資料庫的 REST 入口開啟後，用這個角色讀寫資料。App 改以 `tenant_app` 連線，它不是表的擁有者，
@@ -151,9 +157,9 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
      要先改 App 或改 policy。
    - **引用專屬資料庫沒有的東西**：專屬資料庫沒有 Supabase 的 `auth`、`storage` 等 schema，也只有
      `anon`、`authenticated`、`service_role` 三個 Supabase 角色。`public` 裡的物件只要引用到這些以外的東西，
-     依 PostgreSQL 的規則就建不起來，整筆匯入跟著失敗（這一點是推論，沒有實跑過）。常見的是欄位預設值
+     依 PostgreSQL 的規則就建不起來，整筆匯入跟著失敗（2026-12-11 UAT 實測：`restore_failed`，`pg_sqlstate` 3F000，整筆回滾）。常見的是欄位預設值
      `DEFAULT auth.uid()`、policy 條件用 `auth.uid()`、指到 `auth.users` 的外鍵、查 `auth` 表的 view。兩個查詢都要是 0 列，
-     不是就先在來源端改掉：
+     不是就先在來源端改掉（引用 `auth` 的照第 12 項改）：
 
      ```sql
      -- policy 的對象角色不在專屬資料庫上
@@ -304,7 +310,8 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
       環境變數是 `SUPABASE_URL` 加一個金鑰，沒有連線字串。
     - **金鑰在哪裡用**：只在伺服器端程式、用 secret（service role）金鑰的，照本項改寫。前端打包進瀏覽器的程式碼
       用 anon／publishable 金鑰直接讀寫的，靠的是 Supabase Auth 與 RLS，**不適用**，先停下來問平台。
-      程式另外用到 `.auth`、`.storage`、`.channel(`（Realtime）、`.functions.invoke` 的，照 §2 第 3 項也不適用。
+      程式另外用到 `.auth` 的照第 12 項，用到 `.storage` 的照第 13 項。
+      用到 `.channel(`（Realtime）、`.functions.invoke` 的不適用，先停下來問平台。
     - **改寫的形狀**：連線變數照第 5 項，讀 `SUPABASE_DB_URL`（新加的，連 Supabase）沒有才讀 `DATABASE_URL`；
       每個 Data API 呼叫改成一句帶參數（`$1`）的 SQL，不要把輸入接進 SQL 字串。改完可以拿掉 `@supabase/supabase-js`。
 
@@ -420,6 +427,107 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
       App 用名稱找這些物件，改名就要連程式一起改，本文沒有實測這條路。停下來問平台第二段那句話，第二段上線前不要切換。
       結尾是 `!` 的，第二段上線後也會被拒，不要切換，問平台怎麼處理。
 
+12. **Supabase Auth**（`auth.users` 有資料、程式用 `.auth`、SQL 用 `auth.uid()`）：先分清楚使用者是誰。
+    - **使用者都能成為租戶成員**（員工、經銷商、合作夥伴；`member-admin.md` §7）：改用 AI GO 登入，App 設成 internal。切換後不再用 Supabase Auth。
+      要讓使用者進得了 App，切換前他們都要是租戶成員，並有能進這個 App 的角色（`member-admin.md` §7、§7.1）。
+    - **有不能成為租戶成員的使用者**（例如自行註冊的學員、客戶）：AI GO 目前沒有給這種使用者的登入（2026-12-11）。
+      Auth 暫留 Supabase，當過渡；資料庫照樣搬。App 維持 public：設成 internal 的話，用 Supabase 登入的使用者進不來。
+      平台補上這種登入後，改用 AI GO 登入，才能關掉 Supabase 專案。
+      要知道補上了沒，問平台：「Hosted App 是否已支援不是租戶成員的使用者登入」。
+
+    兩種情況在資料庫裡要改的一樣：不再用 `auth.uid()`，改用下面的 `public.app_uid()`。
+    它和 `auth.uid()` 一樣讀 `request.jwt.claims`，所以可以先在 Supabase 上改。照下面改，Supabase 端讀到的資料不變
+    （2026-12-11 本機實測 SELECT：條件有 `OR` 的、沒有用 `auth.uid()` 的、對象是 `anon` 的 policy）。
+    新增、修改、刪除沒有實測，要自己在 Supabase 上比一次：改之前，用 App 以登入與沒登入兩種身分，各新增、修改、刪除一筆測試資料，記下哪些成功、哪些被擋。
+    改完再做同樣的操作，結果一樣才往下。這是正式的 Supabase 資料，只動自己建的測試資料，做完刪掉。
+    在 Supabase 上改完、部署好 App 的補建程式（見下），才做 §3 的試匯出：
+
+    ```sql
+    CREATE FUNCTION public.app_uid() RETURNS uuid LANGUAGE sql STABLE AS $$
+      SELECT nullif(coalesce(
+        nullif(current_setting('request.jwt.claim.sub', true), ''),
+        nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'), '')::uuid $$;
+    ```
+
+    - 改之前先查 `AS RESTRICTIVE` 的 policy（`pg_policies` 的 `permissive` 是 `RESTRICTIVE`）：有的話，下面的改法對它不成立，本文沒有測過，先停下來問平台。
+    - 對象是 `authenticated` 的 policy（不管條件有沒有用 `auth.uid()`）：對象改成 `public`，條件前面加登入判斷 `public.app_uid() IS NOT NULL AND`，
+      原條件裡的 `auth.uid()` 換成 `public.app_uid()`。有 `WITH CHECK` 的，`WITH CHECK` 也照樣改。例如
+      `ALTER POLICY own_notes ON public.notes TO public USING (public.app_uid() IS NOT NULL AND (owner = public.app_uid()));`
+    - 對象是 `anon` 的 policy：對象改成 `public`，條件前面加登入判斷 `public.app_uid() IS NULL AND`。
+    - 對象同時有 `anon` 與 `authenticated`、或已經是 `public` 的：對象改成或維持 `public`，不加登入判斷，只把 `auth.uid()` 換掉。
+    - 登入判斷一定要加。只改對象、不加的話，原本只給登入者的列在 Supabase 上會變成沒登入也讀得到。
+      例如 `auth.uid() = owner OR visibility = 'members'` 的後半，沒登入的人用 anon 金鑰就讀得到（2026-12-11 本機實測）。
+    - 對象留著 `authenticated` 或 `anon` 的，App 在專屬資料庫上讀到 0 列，而且不會報錯：App 用的 `tenant_app` 不是這兩個角色的成員。
+    - 預設值 `DEFAULT auth.uid()` 換成 `DEFAULT public.app_uid()`。
+    - 指到 `auth.users` 的外鍵：拿掉。
+    - `auth.users` 上建 profile 的 trigger：App 改成在使用者第一次請求時補建（`INSERT ... ON CONFLICT DO NOTHING`）。
+      補建用不受 RLS 限制的連線執行：切換前是 App 現在連 Supabase、以表的擁有者或 secret 金鑰存取的那條，切換後是 `DIRECT_URL`（`tenant_owner`）。
+      App 沒有這種連線的，本文沒有給做法，先停下來問平台。
+      補建只寫入下面帶入交易的那個使用者 id，不帶請求裡的其他值。補建用的連線算進 §2.1 `tenant_owner` 的連線總數。
+      不要為補建新增讓使用者寫自己 profile 的 INSERT policy：加在 Supabase 上，新註冊的人就能經 Data API 自己寫入 profile，例如自己填角色。
+      補建程式上線後，才拆 trigger 與它的函式。
+    - 查 `auth` 表的 view、函式內文用 `auth.*` 的（第 4 項的查詢）：一起改掉。
+    - policy 用 `auth.jwt()`、`auth.role()` 或 security definer 函式的：本文沒有測過，先停下來問平台。
+
+    App 要改的：
+    - 使用者請求的查詢走 `DATABASE_URL`（`tenant_app`）。不要走 `DIRECT_URL`：它是 `tenant_owner`，RLS 對它不生效。上面的 profile 補建除外。
+    - 每個交易開頭帶入使用者：`SELECT set_config('request.jwt.claims', json_build_object('sub', $1)::text, true)`，`$1` 是使用者 id。
+      第三個參數一定要是 `true`，只在這個交易有效。寫 `false` 時設定會留在連線上，同一條連線的下一個請求會看到上一個使用者的資料（本機實測）。
+    - 用 `supabase-js` 帶使用者 session 呼叫 Data API 的（例如 `createServerClient`）：照第 10 項改寫成直連，每個查詢包在上面那種交易裡。
+    - 改用 AI GO 登入的：使用者 id 讀 `X-Aigo-User-Id` 標頭（`member-admin.md` §6），App 不用自己驗 token。
+      不要把這個標頭當成同一租戶各 App 之間的信任邊界。
+    - Auth 暫留 Supabase 的：App 在伺服器端用 Supabase 專案的 JWKS 公鑰驗證 Supabase 簽發的 token，驗過才把 `sub` 帶入。
+      不要直接相信瀏覽器傳來的使用者 id。用舊版 JWT secret 簽 token 的專案，本文沒有測過。
+
+    改用 AI GO 登入時，使用者 id 要換成 AI GO 的：
+    - 用信箱對照，做一個 CSV：每列「Supabase 使用者 id,AI GO 使用者 id」，存成 `$HOME/db-cutover/uid-map.csv`（含真實資料，權限 600）。
+      AI GO 的 id 用 `GET /api/v1/members` 回的 `user_id`，不是 `id`（要 `hr.member_manage`，一次最多 500 筆，用 `skip` 分頁；`member-admin.md` §2）。
+    - 對不到的使用者（不是成員、信箱不同）要先決定：邀請成為成員，或刪掉他的資料。不能留著舊 id。
+    - 試跑之後還有人在 Supabase 註冊的，正式匯出（§5 第 5 步）前要重做一次 CSV，把他們也加進去。
+    - 只在 §3 第 1 項的本機副本換，不動 Supabase：切換前 App 仍用 Supabase Auth。把下面的 SQL 存成 `$HOME/db-cutover/uid-map.sql`，
+      每個存使用者 id 的欄位寫一行 `UPDATE`。要找的欄位：第 4 項查到指到 `auth.users` 的外鍵、用 `auth.uid()` 當預設值或 policy 條件的欄位、
+      App 程式寫入使用者 id 的欄位，以及用外鍵指到上面這些欄位的欄位（例如 `comments.author_id` 指到 `profiles.id`）。
+
+      ```sql
+      CREATE TEMP TABLE uid_map (old_id uuid PRIMARY KEY, new_id uuid NOT NULL UNIQUE);
+      \copy uid_map FROM '/work/uid-map.csv' WITH (FORMAT csv)
+      SET session_replication_role = replica;  -- 欄位之間有外鍵時，改 id 的過程不被擋
+      UPDATE public.profiles t SET id = m.new_id FROM uid_map m WHERE t.id = m.old_id;
+      UPDATE public.notes t SET owner = m.new_id FROM uid_map m WHERE t.owner = m.old_id;
+      SET session_replication_role = origin;
+      -- 每個欄位都要是 0
+      SELECT 'profiles.id' AS col, count(*) AS unmapped FROM public.profiles t WHERE t.id NOT IN (SELECT new_id FROM uid_map)
+      UNION ALL SELECT 'notes.owner', count(*) FROM public.notes t WHERE t.owner NOT IN (SELECT new_id FROM uid_map);
+      -- 外鍵都還對得上：每個外鍵印一個結果，broken 都要是 0
+      SELECT format('SELECT %L AS fk, count(*) AS broken FROM %s c WHERE %s AND NOT EXISTS (SELECT 1 FROM %s p WHERE %s)',
+               k.conname, k.conrelid::regclass,
+               (SELECT string_agg(format('c.%I IS NOT NULL', a.attname), ' AND ')
+                  FROM unnest(k.conkey) u(n) JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.n),
+               k.confrelid::regclass,
+               (SELECT string_agg(format('p.%I = c.%I', pa.attname, ca.attname), ' AND ')
+                  FROM unnest(k.conkey, k.confkey) u(cn, pn)
+                  JOIN pg_attribute ca ON ca.attrelid = k.conrelid AND ca.attnum = u.cn
+                  JOIN pg_attribute pa ON pa.attrelid = k.confrelid AND pa.attnum = u.pn))
+      FROM pg_constraint k WHERE k.contype = 'f' AND k.connamespace = 'public'::regnamespace
+      \gexec
+      ```
+
+      `unmapped` 不是 0：CSV 少了人。`broken` 不是 0：漏了一個存使用者 id 的欄位。
+      兩種都表示這次的副本不能用：`docker rm -f dump-clean`，補好 CSV 或 SQL 後從清理指令的第 1 行（`docker run`）重跑。
+
+13. **Storage、排程與對外呼叫**：
+    - **Storage**（`storage.objects` 有資料、程式用 `.storage`）：目標是改用平台 App 檔案（`/open/storage/*`，`hosted-apps.md` §5.2）。
+      把檔案搬過去、資料庫裡存的路徑換成平台回的 `file_id`，這段流程本文還沒有實測（2026-12-11），要做時先問平台。
+      在那之前 Storage 暫留 Supabase，當過渡。App 在伺服器端用 secret 金鑰存取 Storage 的，資料庫搬走後照常運作
+      （2026-12-11 本機對 Storage 的 REST 端點實測：上傳、下載、簽名網址、列出、公開網址、刪除的回應都相同；`supabase-js` 的 `.storage` 用的是同一組端點，沒有另外跑）。暫留時注意：
+      - storage 的 policy 讀 `public` 表的（例如依 `public` 的資料決定誰能上傳）：資料庫搬走後，它讀到的是 Supabase 上停在切換當下的舊資料。
+        Supabase 端收回授權或刪表後，上傳全部被拒。這種要先改成由 App 判斷、用 secret 金鑰上傳，部署好才切換。
+      - §8 收尾時，Storage 還在用的金鑰不能撤銷，專案不能關。
+    - **`pg_cron`**：不會跟著搬，專屬資料庫也不能裝（§0 白名單）。改成由 Custom App 的排程呼叫 Hosted App 的端點；
+      這條路平台還在驗證（2026-12-11），先問平台。
+    - **`pg_net`**：專屬資料庫不能裝。改成 App 自己發 HTTP 請求；Hosted App 可以連外部的公網 IPv4 位址（IPv6 不通）。
+    - **Realtime、Edge Functions**：本文沒有做法，不適用，先停下來問平台。
+
 盤點結果有任何一項不確定，先停下來問，不要帶著進切換。
 
 ### 2.1 規格夠不夠：算好再請平台調整
@@ -483,7 +591,7 @@ App 名稱：
 
    **例外**：§2 第 9 項要求加 `--no-privileges` 或 `--no-comments` 的，試跑與正式匯出都加在 `pg_dump` 後面（例如 `pg_dump -Fc -n public --no-privileges ...`）。
 
-   **§2 第 8 項查到 `pg_attver`，或第 11 項要改名或刪註解的，要先清理**：在本機 PostgreSQL 17 還原一次、拿掉 `pg_attver`、改名、刪註解，再重新匯出。不碰 Supabase。
+   **§2 第 8 項查到 `pg_attver`、第 11 項要改名或刪註解、第 12 項要換使用者 id 的，要先清理**：在本機 PostgreSQL 17 還原一次、拿掉 `pg_attver`、改名、刪註解、換使用者 id，再重新匯出。不碰 Supabase。
    要改名或刪註解的（§2 第 11 項第一段沒上線時，只查到 `comment` 也算），先把下面的查詢存成 `$HOME/db-cutover/rename-gen.sql`，它會產生刪註解與改名的 SQL：
 
    ```sql
@@ -551,6 +659,8 @@ App 名稱：
      它只改 `ALTER TABLE ... ALTER COLUMN ... SET (...)` 這種行，表資料不會動；同一個欄位的其他選項（例如 `n_distinct`）會保留。
    - 第 6 行讓重新匯出的檔案不帶「撤掉所有角色對 `public` 的使用權」這一筆；少了它，平台匯入後 `public` 只剩明確授權的角色能用。
    - 第 7、8 行只在 §2 第 11 項要改名或刪註解時跑。第 7 行印出每一筆刪註解與改名，`RENAME TO` 後面是新名稱。
+   - §2 第 12 項要換使用者 id 的，在第 6 行之後、第 7 行之前跑，最後的查詢每一列都要是 0：
+     `docker exec dump-clean psql -U postgres -d clean -X -v ON_ERROR_STOP=1 -1 -f /work/uid-map.sql`
    - 有全形符號、要自己改名的（§2 第 11 項種類結尾是 `?` 的），在第 7 行之後、第 8 行之前跑，例如：
      `docker exec dump-clean psql -U postgres -d clean -v ON_ERROR_STOP=1 -c 'ALTER POLICY "全形（讀）" ON public.notes RENAME TO 全形_讀;'`
    - 第 8 行只能剩種類結尾是 `?`、而且名稱都是字的列。有其他列表示還有名稱沒改到，不要往下做。
@@ -655,7 +765,7 @@ App 名稱：
 
 ## 5. 切換：匯出、匯入、綁定、啟動
 
-5. **正式匯出**：同 §3 的指令（含第 1 項的例外與清理），換檔名：匯出成 `final.dump`，要清理的把清理指令裡的 `trial` 換成 `final`，產出 `final-clean.dump`。完成後對要匯入的那個檔案（清理過的是 `final-clean.dump`）`pg_restore -l` 再核一次表數，確認檔案 ≤ 5 GiB。
+5. **正式匯出**：同 §3 的指令（含第 1 項的例外與清理；§2 第 12 項換使用者 id 的，CSV 先照該項更新），換檔名：匯出成 `final.dump`，要清理的把清理指令裡的 `trial` 換成 `final`，產出 `final-clean.dump`。完成後對要匯入的那個檔案（清理過的是 `final-clean.dump`）`pg_restore -l` 再核一次表數，確認檔案 ≤ 5 GiB。
 6. **匯入**：
 
    ```bash
@@ -728,7 +838,7 @@ App 名稱：
    | 做法 | 結果 | 適合 |
    |---|---|---|
    | **關掉 RLS** | 行為和現在一樣：App 現在用擁有者身分連線，這些表的 RLS 本來就沒有作用。之後誰能看哪些資料完全由 App 決定 | App 現在用擁有者身分連線、也沒打算讓資料庫替它擋資料。這種情況建議選這個 |
-   | **保留 RLS，補 policy** | 資料庫按 policy 替 App 擋資料。要寫給 `tenant_app` 的 policy，App 每個請求都要告訴資料庫目前是哪個使用者：在交易裡執行 `set_config('app.user_id', <使用者>, true)`（`true` 表示只在這個交易有效；用 `false` 會留在連線池的連線上，下一個請求會變成上一個使用者），policy 用 `current_setting('app.user_id', true)` 比對。`tenant_owner` 不受 policy 限制 | 本來就需要資料庫層的資料列權限。工作量大，要改 App |
+   | **保留 RLS，補 policy** | 資料庫按 policy 替 App 擋資料。要寫給 `tenant_app` 的 policy，App 每個請求都要告訴資料庫目前是哪個使用者：在交易裡執行 `set_config('request.jwt.claims', ..., true)`（`true` 表示只在這個交易有效；用 `false` 會留在連線池的連線上，下一個請求會變成上一個使用者），policy 用 `public.app_uid()` 比對（寫法見 §2 第 12 項）。`tenant_owner` 不受 policy 限制 | 本來就需要資料庫層的資料列權限。工作量大，要改 App |
 
    選關掉的話，同一段 SQL 也要撤掉匯入帶進來給 Supabase 三個角色的授權。
    App 不用這三個角色，但專屬資料庫的 REST 入口用 `authenticated`：RLS 關掉後還留著這些授權，
@@ -799,6 +909,7 @@ App 名稱：
 - [ ] 排程：等一輪排程跑完並成功。實測啟動當下有一筆排程失敗、下一輪成功（原因沒查），所以要看到第二輪。
 - [ ] Supabase 那邊：§4 的靜止數字仍然沒變，而且沒有來自 App 的連線。**數字有變表示還有東西在寫舊庫**，
       通常是漏掉的環境變數或漏停的工具。
+- [ ] 改用 AI GO 登入的（§2 第 12 項）：沒登入時開 App 被擋；登入後只看到自己的資料；新增的資料，擁有者欄位是自己。
 - [ ] 請實際使用者登入走一遍主要功能，確認後才恢復外部呼叫端與自動部署。
 
 日常監看：`aigo db stats --range 24h` 看剩餘空間、連線數、CPU、記憶體。快取命中率平台不提供，
@@ -821,7 +932,12 @@ App 名稱：
   先確認沒有其他 App 或工具在用這個專案的金鑰。專案要關掉的，關掉就一起失效。
 - 刪除本機的封存檔、連線資訊檔、回退值檔，以及 §2 第 10 項存下的回應。這些都含機密或真實資料。
 - Supabase 專案保留一段觀察期（建議至少一週）再關。關之前把還在讀它的監看工具切走。
-- 觀察期內不要對 Supabase 寫入任何東西，否則兩邊資料分岔後無法回退。
+  Auth 或 Storage 暫留 Supabase 的（§2 第 12、13 項），專案要留到它們搬走，它們用的金鑰也不能撤銷。
+- 專案因 Auth 或 Storage 暫留而還開著的：Supabase 上的舊 `public` 表仍然可以用 anon 金鑰加 Supabase 的登入，經 Data API 讀寫。
+  改用 AI GO 登入後，已經離開租戶的人仍然能用舊密碼登入 Supabase。
+  觀察期結束、確定不回退後，在 Supabase 上收回 `anon`、`authenticated` 對 `public` 的表與函式的授權。
+  Storage 的 policy 還讀 `public` 表的，要先照 §2 第 13 項改掉，再收回。
+- 觀察期內不要對 Supabase 的 `public` 表寫入任何東西，否則兩邊資料分岔後無法回退。暫留的 Auth、Storage 自己的寫入是預期的。
 
 ## 9. 實際踩過的坑
 
