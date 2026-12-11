@@ -148,7 +148,8 @@ Hosted App 綁定後，平台注入 `DATABASE_URL` 與 `DIRECT_URL`。
   `POST /apps/{id}/anonymous-access-request` 申請並由**平台核可**，核可前匿名訪客拿到與
   「App 不存在」同形的 404（三態：未申請／已送出／已核可，`custom-app-dev-guide.md` §15.1）。
 - **資料存取規則（Auth gate）**：租戶自訂「角色 × 表 × 動詞 → deny／列過濾／欄遮蔽」，
-  由平台在資料層執法，403 body 帶 `reason`／`rule_id`。UAT on／prod off（2026-09-07）。
+  由平台在資料層執法，403 body 帶 `reason`／`rule_id`。prod 自 v1.16.0 起已在執法（2026-12-11 實打確認）。
+  只有 deny／restrict、沒有 allow；擋得住直接打 API 與別支 App 的只有租戶級規則——敏感資料在規劃時就要提（dev-guide §27.4）。
   與「App API 權限閘」（app 軸、audit 模式）是兩條軸（`custom-app-dev-guide.md` §27）。
 - **執行期網址與端點跟著模式走**：internal 在租戶主站 `{tenant}.ai-go.app/runtime/{識別碼}`、
   前端打 `/data-center`／`/proxy/{app_id}`／`/actions/apps/{app_id}`；external 在

@@ -173,6 +173,10 @@
     - **判斷授權用 permission 標籤（`模組.動作`）不要用角色名稱**——角色可被租戶改名；
       `system.admin` 自動通過所有檢查
     - **前端隱藏只是 UX**：機敏資料差異必須在 action 用 `ctx.user_permissions` 分流
+    - ★ **action 內分流也只是這支 App 的門**：別的開發者可以在自己的 App 引用同一張表，持 `builder.access`
+      的人也能直接打 `/api/v1/data-center/tables/{key}/records`，兩條路都不經過你的 action。
+      **敏感表要配租戶級資料存取規則**，在規劃時就擬草案交租戶確認（計畫第 1.7 項第四問；
+      `custom-app-dev-guide.md` §27.4）——action 分流管業務邏輯，資料層保護交給規則
     - 匿名渲染下（以及少數判進 external 的 app）roles 與 permissions **恆為空陣列**，
       UI 要有合理的降級路徑（不要因為空陣列就整頁空白）
     - **外部人員也是租戶成員**：經銷商／客戶登入後同樣走這套快照，他們的角色由計畫第 1.7 項定；
@@ -272,6 +276,8 @@
       分流授權（規則 23）——**跳過補閘會把 403 破口修成資料過度開放，更糟**
     - 前端 SDK 只有一種常態情境可直呼：受眾全員持有 `builder.access` 的開發工具型 app
       （判進 external 的例外 app 自動分流 `/ext/data-center`，不在此閘）
+    - **不要用「發 `builder.access` 給全員」解 403**：它不只是開發權限，還能讀寫全租戶所有自建表
+      （包括別的 App 的表），連敏感表一起敞開
     - 機制、存量修復流程、假修法排除清單見 `references/data-center.md` §7.5
 32. **資料庫只放平台表或租戶的專屬資料庫；不得以 Hosted App 承載資料庫或 storage**（★ 強制，遷入情景最容易踩）
     - **平台表**＝平台的**預設表／自建表**（規則 18 雙軌分流、§19 SSOT），Hosted App 經 Open Proxy 讀寫。檔案一律 **Storage API**

@@ -113,6 +113,12 @@ app 身分列出來的表可能只是子集。這與已退場的 CustomObject（
 | 記錄 CRUD（查／增／改／刪） | `builder.access` |
 
 這是平台刻意收窄的治理界線：管制的是 schema 的形狀，不是它的使用。
+
+★ **`builder.access` 的記錄 CRUD 範圍是全租戶**：使用者本人的 JWT 打 records 端點**不檢查 App 引用**
+（核自平台 `services/data_center/app_scope.py`：沒有 App 身分＝租戶使用者本人，不需引用；2026-12-11 prod 以擁有者帳號實打，只有 `builder.access` 的非管理員帳號未實打），
+所以持有它的人能查、增、改、刪**每一張**自建表，包括別的 App 的表。唯一能在這層收窄的是
+**租戶級資料存取規則**（`custom-app-dev-guide.md` §27.4）——敏感資料在規劃時就要擬規則草案，
+租戶開放員工自行開發時更不能省。
 **建改與刪除是兩段權限**：可以建表的角色不一定能刪表。
 ⚠️ 預設角色**沒有**被回填 `datacenter.schema_write`——要讓非 admin 角色建表，
 必須由租戶擁有者到角色 UI 勾選；既有 `system.admin` 呼叫端不受影響（直通）。
@@ -477,7 +483,8 @@ runner 沒有使用者身分，那些端點吃 `get_current_user`，一律 **401
 
 - **把 app 改成 external**：`access_mode` 建立後不可改，且 external 語意完全不同
   （匿名／自助註冊、權限快照恆空）——不是修復路徑。
-- **發 `builder.access` 給全員**：等於把開發權限發給全公司，反模式。
+- **發 `builder.access` 給全員**：等於把開發權限發給全公司，而且等於讓每個人讀寫全租戶所有自建表
+  （包括別的 App 的表、薪資這類敏感表；§2），反模式。
 - **前端捕捉 403 後改打別的端點**：沒有旁路；正路只有 action 化。
 
 > legacy CustomObject 的前端方法（`listRecords` 等）走 `/data/objects/*`，
