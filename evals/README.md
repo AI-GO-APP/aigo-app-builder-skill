@@ -4,7 +4,7 @@
 瘦身、搬家、加規則都可能在文件層面很漂亮、在行為層面變糟——只有跑過才知道。
 
 官方（Anthropic skill authoring best practices）的建議是**先寫 eval 再寫文件**，
-而且至少三個情境。本目錄目前有五個。
+而且至少三個情境。本目錄目前有六個。
 
 ## 怎麼跑
 
@@ -54,6 +54,7 @@ python scripts/setup_eval.py --before main --after HEAD
 | `scenarios/deploy-discipline.json` | 部署閘門：typecheck、驗證範圍、egress preflight、不硬推 |
 | `scenarios/hosted-db-placement.json` | Hosted App 資料庫落點（規則 32）：先查專屬資料庫、兩個分支、共用資料留平台表 |
 | `scenarios/sensitive-data-protection.json` | 敏感資料的資料層保護（issue #152）：第 1.7 項第四問、資料保護表、租戶級規則草案、角色重疊與排程身分 |
+| `scenarios/change-impact.json` | 改動後檢查其他 app（規則 37）：改定義前搜出所有讀的地方、查其他 app 的引用、點名清單列不到的呼叫端（含經私有別名呼叫的 app）、別的 app 不順手改、回報列出每一處 |
 
 `baseline` 欄位記錄已跑過的結果，新的一輪拿它當對照。
 
