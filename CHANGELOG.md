@@ -1,3 +1,22 @@
+## 1.88.0
+
+### 新增規則 37：改一個 app 的行為，要檢查同租戶的其他 app
+
+同租戶的 app 常共用同一張表，同一類工作也常拆成好幾個 app。只改眼前這一個，別的地方會照舊的定義算，沒有錯誤訊息。
+規則不指定哪個 app 對哪個 app；租戶另有文件或補充 skill 寫明對照關係的，以它為準。
+
+- `references/dev-rules.md` 規則 37，分兩段：
+  - (a) 共用的資料與定義（★ 強制）：改到狀態判斷、金額算法、欄位意思時，先搜出本 app 與其他 app 所有讀它的地方，
+    每一處歸成「要跟著改／本來就看原始值／要用戶決定」；別的 app 不順手改；問過用戶後掃一次線上資料；回報用表格列出每一處，沒查到的也列。
+  - (b) 功能相近的 app（預設原則）：手上的做完後，讀過另一個 app 的程式再評估能不能比照，回報時一起講、只問一次，用戶說要才動。`-uat` 鏡像不算。
+- `scripts/aigo_review.py` 新增 `fetch_table_consumers()`、`format_table_consumers()`：列出還有哪些 app 登記引用了指定的表。
+  只涵蓋登記過 Data Reference、且本帳號看得到的 Custom App；取不到清單時回 `None`，讀不到引用的 app 列在 `unreadable`。
+  自建表沒登記引用也可能讀得到，所以零命中不是結論，仍照 `data-center.md` §11.4 逐 app 掃。
+- `SKILL.md`：速查表補規則 37，範圍 18–36 → 18–37；Phase 0 補一行指向這個查詢。
+- `references/review-workflow.md`、`references/reference-index.md` 跟著改。
+- `tests/test_table_consumers.py`：新函式的離線測試。
+- `evals/scenarios/change-impact.json`：新情境，還沒有 baseline；`evals/README.md` 的情境表補一列。
+
 ## 1.87.2
 
 ### eval：`data-placement` 第 2 條評分點只要求欄位級的條件

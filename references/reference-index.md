@@ -10,7 +10,7 @@
 | 檔案 | 用途（一句） | 載入時機 | 入口 | 邊界 |
 |---|---|---|---|---|
 | `CONTEXT.md` | 統一資料承載體、事件觸發、App 模式與資料邊界術語。 | 核心 | 兩者 | 資料結構 |
-| `references/dev-rules.md` | 展開 Phase 3 規則 18–36 的資料、事件、權限、時間、部署硬規則與介面文字、不用 emoji 兩條介面原則。 | 核心 | 兩者 | 資料結構 |
+| `references/dev-rules.md` | 展開 Phase 3 規則 18–37 的資料、事件、權限、時間、部署硬規則，介面文字、不用 emoji 兩條介面原則，以及改動後檢查同租戶其他 app 的規則。 | 核心 | 兩者 | 資料結構 |
 | `references/reference-index.md` | 列出兩種入口共用的核心與按需知識載入契約。 | 按需 | 兩者 | 無 |
 | `references/custom-app-dev-guide.md` | 提供 Custom App 架構、SDK、API、Actions 與存取通道規格。 | 按需 | 兩者 | 資料結構 |
 | `references/ai-hub.md` | 說明平台 AI Hub 的開放條件、能力邊界、四個呼叫面、請求契約、錯誤處置、吞吐上限與 AI Credit 計費。 | 按需 | 兩者 | 無 |
