@@ -5,10 +5,10 @@
 > App 在**後端**用 `supabase-js`／REST（Data API）配 secret（service role）金鑰讀寫 `public` 的表，也適用：
 > 先把那些呼叫改寫成直連，切換前部署上線（§2 第 10 項），其餘照本文做。
 > **方向**：Supabase 的功能都換成 AI GO 的功能，最後關掉 Supabase 專案。Auth 或 Storage 暫留 Supabase 只是過渡，要寫明什麼時候搬走。
-> App 用到 Supabase Auth 的，照 §2 第 12 項；用到 Storage、`pg_cron`、`pg_net` 的，照 §2 第 13 項。
+> App 用到 Supabase Auth 的，照 §2 第 12 項；用到 Storage、`pg_cron`、`pg_net`、Realtime 的，照 §2 第 13 項。
 > **不適用**：資料要進平台表（Custom App、ERP 或其他平台功能要讀的資料，或租戶沒有專屬資料庫；`dev-rules.md` 規則 32、
-> `hosted-apps.md` §7.1）；來源不是 PostgreSQL；App 用到 Supabase 的 Realtime、Edge Functions，
-> 或在**瀏覽器端**用 anon／publishable 金鑰直接讀寫資料。
+> `hosted-apps.md` §7.1）；來源不是 PostgreSQL；App 用到 Supabase 的 Edge Functions，
+> 或在**瀏覽器端**用 anon／publishable 金鑰直接讀寫資料（`.from(`、`.rpc(`）。瀏覽器端只用來訂閱 Realtime（`.channel(`）的不算，照 §2 第 13 項。
 > 這份只搬 `public` schema 的資料（檢查方式見 §2 第 3、10 項）。
 >
 > **來源**：2026-12-03～04 一個正式租戶的實際切換（48 張表、956 萬列、封存檔 2.1 GiB，停機 84 分鐘）
@@ -135,7 +135,8 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
    （Realtime）、有沒有外鍵從 `public` 指到其他 schema。
    - `auth.users` 不是 0，或外鍵指到 `auth.users`：照第 12 項。
    - `storage.objects` 不是 0：照第 13 項。
-   - Realtime 的 publication 不是 0，或外鍵指到 `auth`、`storage` 以外的 schema：不適用，先停下來。
+   - Realtime 的 publication 不是 0：照第 13 項。
+   - 外鍵指到 `auth`、`storage` 以外的 schema：不適用，先停下來。
 4. **RLS 與角色**。專屬資料庫也有 `anon`、`authenticated`、`service_role` 三個角色，但都不能登入，
    主要是讓匯入時給它們的授權與 policy 有對象可掛（§5 第 8 步）。例外是 `authenticated`：
    專屬資料庫的 REST 入口開啟後，用這個角色讀寫資料。App 改以 `tenant_app` 連線，它不是表的擁有者，
@@ -309,9 +310,10 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     - **怎麼認**：`package.json` 有 `@supabase/supabase-js`（Python 是 `supabase`），程式呼叫 `createClient(...)`、`.from('<表>')`、`.rpc(...)`；
       環境變數是 `SUPABASE_URL` 加一個金鑰，沒有連線字串。
     - **金鑰在哪裡用**：只在伺服器端程式、用 secret（service role）金鑰的，照本項改寫。前端打包進瀏覽器的程式碼
-      用 anon／publishable 金鑰直接讀寫的，靠的是 Supabase Auth 與 RLS，**不適用**，先停下來問平台。
+      用 anon／publishable 金鑰直接讀寫的（`.from(`、`.rpc(`），靠的是 Supabase Auth 與 RLS，**不適用**，先停下來問平台。
+      瀏覽器端只用 `.channel(` 訂閱 Realtime 的不在此限，照第 13 項改成連 App 的 SSE 端點。
       程式另外用到 `.auth` 的照第 12 項，用到 `.storage` 的照第 13 項。
-      用到 `.channel(`（Realtime）、`.functions.invoke` 的不適用，先停下來問平台。
+      伺服器端用到 `.channel(`（Realtime）的也照第 13 項。用到 `.functions.invoke` 的不適用，先停下來問平台。
     - **改寫的形狀**：連線變數照第 5 項，讀 `SUPABASE_DB_URL`（新加的，連 Supabase）沒有才讀 `DATABASE_URL`；
       每個 Data API 呼叫改成一句帶參數（`$1`）的 SQL，不要把輸入接進 SQL 字串。改完可以拿掉 `@supabase/supabase-js`。
 
@@ -526,7 +528,10 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     - **`pg_cron`**：不會跟著搬，專屬資料庫也不能裝（§0 白名單）。改成由 Custom App 的排程呼叫 Hosted App 的端點；
       這條路平台還在驗證（2026-12-11），先問平台。
     - **`pg_net`**：專屬資料庫不能裝。改成 App 自己發 HTTP 請求；Hosted App 可以連外部的公網 IPv4 位址（IPv6 不通）。
-    - **Realtime、Edge Functions**：本文沒有做法，不適用，先停下來問平台。
+    - **Realtime**：publication 不會跟著搬，專屬資料庫上也沒有 Realtime。改成 App 自己用 SSE 加 `LISTEN/NOTIFY`，
+      照 `hosted-apps.md` §7.4（2026-12-11 UAT 實測）。前端直接訂閱 Supabase 的（瀏覽器裡的 `.channel(`），改成連 App 的 SSE 端點。
+      Presence 沒有做法，先問平台。
+    - **Edge Functions**：本文沒有做法，不適用，先停下來問平台。
 
 盤點結果有任何一項不確定，先停下來問，不要帶著進切換。
 
