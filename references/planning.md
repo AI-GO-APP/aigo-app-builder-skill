@@ -8,7 +8,7 @@
 - §1.0 需求盤點：四問與產出的需求形狀結論
 - §1.0.5 模板盤點：a／b／c 結論與效果繫結表（完整做法在 `template-workflow.md`）
 - 計畫內容必須包含：第 1 項需求分析 → 第 1.3 項模板盤點 → 第 1.5 項產品線與模式 → 第 1.7 項授權架構 → 第 3 項資料承載表 → 第 4.x 項外部整合（含 4.8 平台 AI）
-- 計畫閘門：七條，缺一不得進 Phase 2
+- 計畫閘門：八條，缺一不得進 Phase 2
 
 ---
 
@@ -110,15 +110,21 @@
 1.7. **授權架構選型**（★ 強制；SSOT 在 `references/member-admin.md` §1，兩條路共用）
    - **立場**：AI GO 帳號體系是內外人員共用的——凡要登入的人都是租戶成員，用**角色**分「能做什麼」、
      用 app 的 **`access_role_ids`** 分「看得到哪支 app」。不在 app 內另建使用者表、角色表、登入流程
-   - **三問**：① 使用者群有哪些 → 每群一個角色（沿用或新開，新開的 permissions 必須是建立者權限的子集）；
+   - **四問**：① 使用者群有哪些 → 每群一個角色（沿用或新開，新開的 permissions 必須是建立者權限的子集）；
      ② 每支 app 誰能開 → `access_role_ids`（空＝全租戶成員；Custom 與 Hosted 都有此欄）；
-     ③ 人怎麼進來 → 已是成員／邀請（一人一連結、落點直達 app）／既有系統搬遷（`member-admin.md` §7）
+     ③ 人怎麼進來 → 已是成員／邀請（一人一連結、落點直達 app）／既有系統搬遷（`member-admin.md` §7）；
+     ④ 有沒有敏感資料、要不要資料層保護 → 有就擬**租戶級**資料存取規則草案，產出**資料保護表**
+     （`custom-app-dev-guide.md` §27.4）；action 內 `ctx.user_permissions` 分流擋不了別的 App 與直接打 API
    - **要攤開的陷阱**：非員工帳號沒有員工列，租戶資料存取規則用到 `$user.employee_id` 類欄位會對他們
      整列 deny；Hosted internal app 的身分在伺服端 header（`X-Aigo-User-Id` 等，只有識別、不帶角色），
      畫面內要依角色分流得再用 app 的 API key 查 `GET /api/v1/open/members/{user_id}/context`（`hosted-apps.md` §6）；
      外部人員角色的 permissions 從空集合起步，`system.*`／`hr.*`／`accounting.*` 不給
    - **多人共同開發同一支 Custom App**：改碼、存檔、發布、管機密只放行建立者、per-app 協作者與 `system.admin`；
      計畫列出協作者名單，由擁有者 `POST /builder/apps/{id}/collaborators`（body `user_id`）加入，被加者也要有 `builder.access`
+   - **租戶開放員工自行開發時**：`builder.access` 能讀寫全租戶所有自建表；`builder.manage_access` 能改刪規則，
+     不發給一般開發者；`builder.publish` 誰把關（`member-admin.md` §1 陷阱）
+   - **產出：資料保護表**（第四問；沒有敏感資料也寫一列「無敏感資料，不設規則」）
+     `| 表（實體名） | 敏感欄 | 角色 → 處置（deny 動詞／只看自己的列／隱藏欄） | 排程／webhook 會讀嗎 | 規則草案 |`
    - **產出：授權架構表**（與 app 分配表並列寫進計畫；確認後照表建角色、設白名單、發邀請）
      `| app（alias） | 模式 | access_role_ids（角色名） | 角色 → permissions（新開／沿用） | 進入方式／邀請落點 |`
      ——預設情況就是一列 `| <alias> | starter-internal | （空＝全租戶成員） | 沿用既有角色 | 已是成員 |`
@@ -246,6 +252,9 @@
   不是為了擋路，是讓「重造輪子」這個決定被看見。既有 app 的增量開發同樣要有
 - **效果繫結表任一列的「落實動作」在計畫裡沒有對應項目 → 不算完成計畫**——表上有、計畫沒有，
   寫 code 時就會照模板原樣打 `ctx.db`，非預設繫結形同沒改
+- **沒有資料保護表；或有敏感表卻只寫「在 action 內分流」、沒有租戶級規則草案 → 不算完成計畫**——
+  issue #152：客戶開放員工自行開發後，持 `builder.access` 的人直接讀寫了別的 App 的薪資表；
+  照 skill 規劃的 HR App 只在 action 內分流，資料層沒有保護
 - **必須等待用戶明確回覆「同意」或提供修改意見後，才可進入 Phase 2**
 - 若用戶修改需求，需更新計畫後再次確認
 - 計畫確認後：
@@ -254,4 +263,6 @@
   - 將 `app_domain` 值記錄到 `.aigo/config.json`
   - 依授權架構表建角色、設 `access_role_ids`、發邀請（`member-admin.md` §3–§5；每一步都過
     `data-operations.md` §3.5 寫入閘門）——白名單沒設，不在名單的人開 app 是 404「App 不存在」
+  - 依資料保護表建租戶級規則（同樣過寫入閘門）：先 `enabled=true` 留在 `audit` 看 decision-logs，確認後切 `enforce`
+    （`custom-app-dev-guide.md` §27.4 第 7 步）
   - 判走 Hosted App 的 app → 轉 `references/hosted-apps.md`；本 skill 的 Phase 2–4 只跑 Custom App

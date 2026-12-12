@@ -182,3 +182,14 @@ Custom App 的 action 是 request/response，沒有 A 的前兩題（平台排�
 - 預設一列：`starter-internal`｜空（全租戶成員）｜沿用既有角色｜已是成員
 - 外部人員：新開角色（`category` 標 External、permissions 從空集合起步）→ 批次邀請、落點 `/app-login/{slug}`
 - 非員工帳號沒有員工列：租戶資料存取規則用到 `$user.employee_id` 類欄位會對他們整列 deny，計畫裡要提醒管理員
+- 租戶開放員工自行開發：寫出開發者角色拿哪幾把（`builder.access` 能讀寫全租戶所有自建表；`builder.manage_access` 能改刪規則，不發給一般開發者；`builder.publish` 誰把關）
+
+## 資料保護表（`custom-app-dev-guide.md` §27.4；計畫第 1.7 項第四問）
+
+| 表（實體名） | 敏感欄 | 角色 → 處置（deny 動詞／只看自己的列／隱藏欄） | 排程／webhook 會讀嗎 | 規則草案 |
+|-------------|-------|---------------------------------------------|--------------------|---------|
+| | | | | |
+
+- 沒有敏感資料就寫一列：`—｜—｜無敏感資料，不設規則｜—｜—`
+- 有敏感表就要有**租戶級**規則草案：只在 action 內用 `ctx.user_permissions` 分流，擋不了別的 App 引用同一張表、也擋不了持 `builder.access` 的人直接打 API
+- 規則只有 deny／restrict、沒有 allow；疊加取最嚴——有權看全表的角色不要同時掛被限制的角色

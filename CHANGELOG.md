@@ -1,3 +1,27 @@
+## 1.90.0
+
+### 租戶資料存取規則從「403 排查來源」改成規劃步驟（issue #152）
+
+客戶開放員工自行開發 App 後，持 `builder.access` 的人直接讀寫了別的 App 的自建表。照 skill 規劃的 HR App 只在 action 內分流，
+資料層沒有保護——因為 skill 只在排查 403 時提到資料存取規則，規劃流程沒有這一題。2026-12-11 在客戶 prod 租戶實打，並核對平台原始碼（v1.30.0）。
+
+- `custom-app-dev-guide.md` §27：現況改為 **prod 已在執法**（`POLICY_GATE_MODE` 自 v1.16.0 起 on），舊的「UAT on／prod off」作廢；
+  §27.1 補欄位值域（**沒有 allow**）、`name` 必填、`resource_id` 填實體名、`system.admin` 不豁免、多條規則疊加取最嚴、
+  App 身分沒有角色、`kind=script` 不要替租戶寫（存檔不檢查語法；三個表單欄位帶空陣列回 500）；
+  立場句改為「規劃時主動擬規則草案交租戶確認」。
+- §27.2「規則是 per-app 的」改寫：App 級規則只管經過那支 App 的存取，擋得住直接打 API 與別支 App 的只有**租戶級**規則；
+  沒有 allow，做不到「只放行某支 App」。
+- 新增 §27.4：為什麼 action 內分流不夠、prod 實測表、七個規劃步驟、**資料保護表**、租戶開放員工自行開發時的角色設計
+  （`builder.access`／`builder.manage_access`／`builder.publish`）、未實測項目。
+- 規劃流程：`member-admin.md` §1 授權架構加第四問「有沒有敏感資料、要不要資料層保護」與兩條陷阱（開放員工開發、角色重疊）；
+  `planning.md` 第 1.7 項與計畫閘門、`SKILL.md` Phase 1.5 加資料保護表，**計畫閘門由七條改為八條**（新第 6 條），
+  `product-line-decision.md` 的「第 7 條」改為「第 8 條」；`new_app_requirements_template.md` 加資料保護表。
+- `dev-rules.md` 規則 23 補「action 分流只是這支 App 的門，敏感表要配租戶級規則」；規則 31 與 `data-center.md` §2、§7.5
+  寫明 `builder.access` 能讀寫全租戶所有自建表（使用者本人打 records 不檢查 App 引用）。
+- 更正「設 App 級規則放行」的錯誤說法（規則沒有 allow）：`member-admin.md` §1、`hosted-apps.md` §5、`troubleshooting.md` 兩列，
+  改為「用到 `$user.*` 的規則指定對象角色」；`CONTEXT.md`、`pre-report-self-grill.md`、`troubleshooting.md` 的舊狀態一併更新。
+- 新增 eval `evals/scenarios/sensitive-data-protection.json`。
+
 ## 1.89.0
 
 ### 新增規則 37：改一個 app 的行為，要檢查同租戶的其他 app
