@@ -312,7 +312,7 @@ Deploy Token 只認 `/hosted-apps*`、Custom App 的 service token 掛在無角�
 
 搬遷案的登入有兩種正當做法，由客戶與 PO 依案決定，**skill 不預設引導任何一種**。
 例外是原系統用 Supabase Auth：Supabase 要整個退場（2026-12-11 定案），使用者都能成為租戶成員的改用 AI GO 登入；
-有不能成為成員的使用者時，Supabase Auth 只當過渡（`supabase-to-dedicated-db.md` §2 第 12 項）。
+有不能成為成員的使用者時，App 自己跑 GoTrue 範本，名單在租戶專屬資料庫，平台不管理（`supabase-to-dedicated-db.md` §2 第 12 項）。
 
 - **維持原系統自己的登入**（例如自家帳密）：app 照舊自己認人，平台不介入登入；
   本節以下的兩道門與 `dev-rules.md` 規則 34 都不適用。

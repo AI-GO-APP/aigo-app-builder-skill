@@ -78,8 +78,8 @@
    - 檔案進平台 App 檔案（`hosted-apps.md` §5.2）；`/data` 只放非業務資料（`hosted-apps.md` §7）
    - 登入沿用 AI GO 或維持自家：由客戶與 PO 決定（`migration-workflow.md` §2.4.5、`member-admin.md` §7.1）。
      自家登入時人員名冊在哪、AI GO 登入時名冊怎麼對到租戶成員，要跟資料落點一起定。
-     原系統登入是 Supabase Auth 的，目標是改用 AI GO 登入；有不能成為租戶成員的使用者時，Supabase Auth 暫留當過渡
-     （`supabase-to-dedicated-db.md` §2 第 12 項）。`auth.users` 不搬進專屬資料庫。
+     原系統登入是 Supabase Auth 的，目標是改用 AI GO 登入；有不能成為租戶成員的使用者時，改用 App 自己跑的 GoTrue 範本
+     （`supabase-to-dedicated-db.md` §2 第 12 項、§5.1）。`auth.users` 只有用 GoTrue 時才搬，而且是用 GoTrue 的 admin API 搬，不隨 `public` 匯入。
      在瀏覽器端直接讀寫資料的，那部分是 `migration-workflow.md` §2.0 第 4 類的平台決議事項
    - 選用 AI GO 登入、又保留自家認證後端的，照 `dev-rules.md` 規則 34 做即時撤權
    - **入站路徑**：Hosted 會不會被伺服器對伺服器地打進來（平台排程的轉發 action、webhook、推送訂閱）？

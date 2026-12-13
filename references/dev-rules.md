@@ -311,8 +311,8 @@
     - 原系統本來就在用、維持原樣的登入不受本規則限制：登入服務留在原系統自己的專案，
       不搬進專屬資料庫（`auth.users` 之類也不搬），見規則 34、`member-admin.md` §7.1
     - **原系統是 Supabase 的，目標是 Supabase 整個退場**（2026-12-11 定案）：每個 Supabase 功能都換成 AI GO 的功能。
-      使用者都能成為租戶成員的，改用 AI GO 登入；有不能成為成員的使用者時，Supabase Auth 只能當過渡。
-      Storage 也一樣只能當過渡。做法見 `supabase-to-dedicated-db.md` §2 第 12、13 項
+      使用者都能成為租戶成員的，改用 AI GO 登入；有不能成為成員的使用者時，App 自己跑 GoTrue 範本。
+      Storage 只能當過渡。做法見 `supabase-to-dedicated-db.md` §2 第 12、13 項
     - ⚠️ 2026-09-17 起（平台 v1.15.2）Hosted App 出站已**不再只放 443**，公網 **IPv4** 任何 TCP 埠都通（IPv6 目的地仍不通）
       （`hosted-apps.md` §7.1）。**這只是網路可達，不是架構授權**——「連得到」不改變本條
     - 另兩個既有過渡例外（短期暫連原 DB 的 HTTPS 介面、`/data` 放非業務資料）
