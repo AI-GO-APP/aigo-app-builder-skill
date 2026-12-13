@@ -4,18 +4,19 @@
 > AI GO 專屬資料庫（一租戶一顆 PostgreSQL 17），要把資料搬進去並讓 App 改連專屬資料庫。
 > App 在**後端**用 `supabase-js`／REST（Data API）配 secret（service role）金鑰讀寫 `public` 的表，也適用：
 > 先把那些呼叫改寫成直連，切換前部署上線（§2 第 10 項），其餘照本文做。
-> **方向**：Supabase 的功能都換成 AI GO 的功能，最後關掉 Supabase 專案。Auth 或 Storage 暫留 Supabase 只是過渡，要寫明什麼時候搬走。
+> **方向**：Supabase 的功能都換成 AI GO 的功能，最後關掉 Supabase 專案。Storage 暫留 Supabase 只是過渡，要寫明什麼時候搬走。
 > App 用到 Supabase Auth 的，照 §2 第 12 項；用到 Storage、`pg_cron`、`pg_net`、Realtime 的，照 §2 第 13 項。
 > **不適用**：資料要進平台表（Custom App、ERP 或其他平台功能要讀的資料，或租戶沒有專屬資料庫；`dev-rules.md` 規則 32、
 > `hosted-apps.md` §7.1）；來源不是 PostgreSQL；App 用到 Supabase 的 Edge Functions，
 > 或在**瀏覽器端**用 anon／publishable 金鑰直接讀寫資料（`.from(`、`.rpc(`）。瀏覽器端只用來訂閱 Realtime（`.channel(`）的不算，照 §2 第 13 項。
-> 這份只搬 `public` schema 的資料（檢查方式見 §2 第 3、10 項）。
+> 這份只搬 `public` schema 的資料（檢查方式見 §2 第 3、10 項）。用 GoTrue 的（§2 第 12 項第二種情況），`auth.users` 的使用者另照 §5.1 搬。
 >
 > **來源**：2026-12-03～04 一個正式租戶的實際切換（48 張表、956 萬列、封存檔 2.1 GiB，停機 84 分鐘）
 > 與之前的 UAT 演練；2026-12-04 由第二個搬遷案對照後補上缺口，同日重跑一次第二個搬遷案的模擬再補，§3 第 4 項的小表數字另有一次本機測試。
 > 2026-12-10 用一個 Supabase 專案在 UAT 完整模擬一次搬遷（20 張表、48 萬列），補上 §2 第 8、9 項、§3 第 1 項的例外與清理、§4 的部署時機、§5 第 6、8 步。
 > 同日再用一個在後端以 Data API 讀寫的 App 模擬一次（同樣 20 張表、48 萬列），補上 §2 第 10 項與 §5 第 6 步的 `outcome_unknown`。
 > 2026-12-11 用 UAT 與本機測試補上 §2 第 12、13 項：改用 AI GO 登入的 App 在 UAT 實測通過；Auth、Storage 暫留 Supabase 的做法在本機實測。
+> 2026-12-14 §2 第 12 項第二種情況改成用 GoTrue 範本（`resources/hosted-gotrue/`），新增 §5.1：範本、`scripts/aigo_gotrue.py`、App 端驗證範例在本機實測，UAT 還沒有照本文跑過。
 > 標「實測」的數字出自第一次切換，換一顆庫會不同。
 
 ## 目錄
@@ -25,7 +26,7 @@
 - 2. 事前盤點（不停機）——2.1 規格夠不夠、2.2 誰決定切換與通知平台
 - 3. 試跑（不停機）：試匯出、清理、還原演練、估停機時間
 - 4. 切換：停止與確認靜止
-- 5. 切換：匯出、匯入、綁定、啟動
+- 5. 切換：匯出、匯入、綁定、啟動——5.1 GoTrue：部署範本、搬使用者
 - 6. 驗收
 - 7. 回退
 - 8. 收尾
@@ -432,10 +433,13 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 12. **Supabase Auth**（`auth.users` 有資料、程式用 `.auth`、SQL 用 `auth.uid()`）：先分清楚使用者是誰。
     - **使用者都能成為租戶成員**（員工、經銷商、合作夥伴；`member-admin.md` §7）：改用 AI GO 登入，App 設成 internal。切換後不再用 Supabase Auth。
       要讓使用者進得了 App，切換前他們都要是租戶成員，並有能進這個 App 的角色（`member-admin.md` §7、§7.1）。
-    - **有不能成為租戶成員的使用者**（例如自行註冊的學員、客戶）：AI GO 目前沒有給這種使用者的登入（2026-12-11）。
-      Auth 暫留 Supabase，當過渡；資料庫照樣搬。App 維持 public：設成 internal 的話，用 Supabase 登入的使用者進不來。
-      平台補上這種登入後，改用 AI GO 登入，才能關掉 Supabase 專案。
-      要知道補上了沒，問平台：「Hosted App 是否已支援不是租戶成員的使用者登入」。
+    - **有不能成為租戶成員的使用者**（例如自行註冊的學員、客戶）：改用 GoTrue 登入。GoTrue 是 Supabase Auth 的開源伺服器。
+      用 `resources/hosted-gotrue/` 範本把它部署成另一個 public Hosted App，綁同一顆專屬資料庫，名單存在那顆庫的 `auth` schema。
+      平台不保存、不管理這些使用者（AI-GO spec `docs/specs/2026-12-11-hosted-app-external-users-design.md`）。
+      使用者用 GoTrue 的 admin API 搬過去，沿用原本的 id（uuid）與密碼雜湊：原密碼照樣能登入，App 資料裡存的使用者 id 不用換。
+      App 維持 public：設成 internal 的話，這些使用者進不來。切換後不再用 Supabase Auth。
+      同一個 App 裡兩種使用者都有的，本文沒有做法，先停下來問平台。
+      事前要準備的見本項最後的「用 GoTrue 的事前準備」；部署範本與搬使用者在切換時做（§5.1）。
 
     兩種情況在資料庫裡要改的一樣：不再用 `auth.uid()`，改用下面的 `public.app_uid()`。
     它和 `auth.uid()` 一樣讀 `request.jwt.claims`，所以可以先在 Supabase 上改。照下面改，Supabase 端讀到的資料不變
@@ -478,10 +482,58 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     - 用 `supabase-js` 帶使用者 session 呼叫 Data API 的（例如 `createServerClient`）：照第 10 項改寫成直連，每個查詢包在上面那種交易裡。
     - 改用 AI GO 登入的：使用者 id 讀 `X-Aigo-User-Id` 標頭（`member-admin.md` §6），App 不用自己驗 token。只認從 `$PORT` 進來的請求，同租戶互連的 18080 上不認（`hosted-apps.md` §6.1）。
       不要把這個標頭當成同一租戶各 App 之間的信任邊界。
-    - Auth 暫留 Supabase 的：App 在伺服器端用 Supabase 專案的 JWKS 公鑰驗證 Supabase 簽發的 token，驗過才把 `sub` 帶入。
-      不要直接相信瀏覽器傳來的使用者 id。用舊版 JWT secret 簽 token 的專案，本文沒有測過。
+    - 改用 GoTrue 的：App 在伺服器端用 GoTrue 的 JWKS（`https://<GoTrue 網址>/.well-known/jwks.json`）驗 `Authorization: Bearer` 的 token，
+      檢查演算法（ES256）、`aud` 是 `authenticated`、沒有過期，驗過才把 `sub` 帶入交易。不要直接相信瀏覽器傳來的使用者 id。
+      GoTrue v2.197.0 簽的 token 沒有 `iss`，不要檢查 `iss`。Node.js 用 `jose` 的寫法（2026-12-14 本機實測：兩位使用者各自讀到自己的列，
+      改過 `sub` 的 token 與不帶 token 都讀到 0 列，交易結束後同一條連線上的 `request.jwt.claims` 是空的）：
 
-    改用 AI GO 登入時，使用者 id 要換成 AI GO 的：
+      ```js
+      import { createRemoteJWKSet, jwtVerify } from "jose";
+
+      // AUTH_JWKS_URL：切換前指 Supabase 專案的 JWKS，切換時改成 GoTrue 的（見下面「用 GoTrue 的事前準備」）
+      const JWKS = createRemoteJWKSet(new URL(process.env.AUTH_JWKS_URL));
+
+      async function userIdFrom(authorization) {
+        if (!authorization?.startsWith("Bearer ")) return null;
+        try {
+          const { payload } = await jwtVerify(authorization.slice(7), JWKS, {
+            algorithms: ["ES256"],
+            audience: "authenticated",
+          });
+          return payload.sub ?? null;
+        } catch {
+          return null; // 驗不過就當沒登入
+        }
+      }
+
+      // pool 是用 DATABASE_URL（tenant_app）建的 pg.Pool。每個請求的查詢都包在這裡面
+      async function withUser(pool, userId, fn) {
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          if (userId) {
+            await client.query(
+              "SELECT set_config('request.jwt.claims', json_build_object('sub', $1::text)::text, true)",
+              [userId],
+            );
+          }
+          const result = await fn(client);
+          await client.query("COMMIT");
+          return result;
+        } catch (e) {
+          await client.query("ROLLBACK");
+          throw e;
+        } finally {
+          client.release();
+        }
+      }
+      ```
+
+      Supabase 專案的 JWKS 裡沒有 `alg` 是 `ES256` 的金鑰（例如專案還用舊版 JWT secret 簽 HS256），切換前這段驗不過。本文沒有測過，先停下來問平台。
+
+    改用 AI GO 登入時，使用者 id 要換成 AI GO 的。**改用 GoTrue 的不做這一段**：搬過去的使用者沿用原 id，
+    App 資料裡的使用者 id 照原樣，不需要 `uid-map.csv` 與 `uid-map.sql`，§3 第 1 項也不必為了換 id 清理。
+    兩種情況的差別：AI GO 登入的使用者 id 是平台發的，和 Supabase 的不同，所以要換；GoTrue 的使用者 id 就是 Supabase 原本的。
     - 用信箱對照，做一個 CSV：每列「Supabase 使用者 id,AI GO 使用者 id」，存成 `$HOME/db-cutover/uid-map.csv`（含真實資料，權限 600）。
       AI GO 的 id 用 `GET /api/v1/members` 回的 `user_id`，不是 `id`（要 `hr.member_manage`，一次最多 500 筆，用 `skip` 分頁；`member-admin.md` §2）。
     - 對不到的使用者（不是成員、信箱不同）要先決定：邀請成為成員，或刪掉他的資料。不能留著舊 id。
@@ -517,6 +569,70 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
       `unmapped` 不是 0：CSV 少了人。`broken` 不是 0：漏了一個存使用者 id 的欄位。
       兩種都表示這次的副本不能用：`docker rm -f dump-clean`，補好 CSV 或 SQL 後從清理指令的第 1 行（`docker run`）重跑。
 
+    **用 GoTrue 的事前準備**（不停機，§4 停止 App 之前做完）：
+    - **為什麼要在切換時才部署**：GoTrue 啟動時會在專屬資料庫建 `auth` schema，之後那顆庫就不是空的，`aigo db import` 不能再用（§0）。
+      所以順序固定：先匯入 `public`、補 GRANT（§5 第 6–8 步），再綁定、部署範本、搬使用者（§5.1）。
+    - **盤點 `auth.users`**（在 Supabase 上，只讀）：
+
+      ```sql
+      SELECT count(*) AS total,
+             count(*) FILTER (WHERE email IS NULL OR email = '') AS no_email,
+             count(*) FILTER (WHERE encrypted_password IS NULL OR encrypted_password = '') AS no_password,
+             count(*) FILTER (WHERE deleted_at IS NOT NULL OR banned_until > now()) AS deleted_or_banned
+      FROM auth.users;
+      SELECT provider, count(*) FROM auth.identities GROUP BY provider;
+      ```
+
+      - `no_email` 不是 0：沒有 email 的使用者（例如只用手機）搬不了，搬遷腳本會把他們算成失敗。先停下來問平台。
+      - `no_password` 不是 0：這些人會被建成沒有密碼的使用者，只能用 email 驗證碼或 magic link 登入，要有 SMTP（下面的環境變數）。
+        `auth.identities` 有 `email` 以外的 provider（例如 `google`）的，用 OAuth 登入與搬 `auth.identities` 本文沒有測過，先停下來問平台。
+      - `deleted_or_banned`：§5.1 第 1 步的匯出會排除這些人。搬遷腳本不帶停權狀態，不排除的話，被停權的人搬過去就能登入。
+    - **綁定只能選 `libpq`**：範本的啟動腳本用 `psql` 讀 `DIRECT_URL`。`prisma` 形狀的連線字串帶 `sslaccept` 參數，`psql` 不認得，啟動腳本第 1 步就失敗。
+      這只限 GoTrue 那個 App 的綁定；你的 App 照第 5 項選自己的形狀。
+    - **App 改成能切換驗證來源的版本，切換前部署**：App 停止後不能部署（§4 開頭），所以 App 不能在切換時才改程式。
+      把驗 token 的 JWKS 網址與前端呼叫的登入服務網址做成環境變數，切換前指 Supabase，切換時（§5.1 第 6 步）改指 GoTrue，App 仍停止，不用重新部署。
+      - 驗 token：照上面的 `jose` 寫法，`AUTH_JWKS_URL` 先設成 `https://<Supabase 專案 ref>.supabase.co/auth/v1/.well-known/jwks.json`。
+        部署後在 Supabase 上用 App 登入一次，確認驗得過。
+      - 前端：登入服務的網址不能在 build 時寫死（例如 `NEXT_PUBLIC_*` 會在 build 時內嵌，改環境變數要重新 build），改成執行期由 App 後端提供。
+        GoTrue 的 API 直接掛在 GoTrue App 的網址下（例如密碼登入是 `POST https://<GoTrue 網址>/token?grant_type=password`，body `{"email","password"}`，回應的 `access_token` 就是上面驗的 token），
+        Supabase 的 Auth 在 `https://<Supabase 專案 ref>.supabase.co/auth/v1` 下。前端用 `supabase-js` 直接連 GoTrue 範本，本文沒有測過（spec §9），要用的話在 §3 試跑時先測。
+      - 前端從瀏覽器跨網域呼叫 GoTrue：v2.197.0 預設允許任何來源，也允許 `authorization`、`content-type`；
+        帶 `apikey`、`x-client-info` 標頭（`supabase-js` 這類套件會帶）的預檢會被拒，要設 `GOTRUE_CORS_ALLOWED_HEADERS=apikey,x-client-info`（2026-12-14 本機以 curl 實測，沒有用瀏覽器測）。
+    - **建立 GoTrue App**：`aigo hosted create --slug <slug> --name <顯示名稱>`（`hosted-apps.md` §3.3），記下 App id 與網址
+      （`https://<slug>.deploy.ai-go.app`，以詳情頁或 `aigo hosted list` 顯示的為準）。可見度維持預設的 public。
+      **還不要部署**：沒有綁定時啟動腳本第一行就因為沒有 `DIRECT_URL` 結束，部署失敗；失敗的部署可能卡住這個 App 之後的部署（spec §8，原因沒查）。
+    - **產生簽章金鑰**（在 skill 目錄跑）：
+
+      ```bash
+      uv run --project scripts python scripts/aigo_gotrue.py keygen --out "$HOME/db-cutover/gotrue-jwt-keys.json"
+      ```
+
+      檔案權限 600，已存在就拒絕、不覆寫。畫面只印路徑與 kid。檔案內容是 ES256 私鑰，不貼進對話、票、commit；
+      搬使用者（§5.1）與日後備份名單都要用它，切換後保留在只有自己讀得到的地方。
+    - **設 GoTrue App 的環境變數**（`hosted-apps.md` §4：六欄一起送；機密的 `env_sensitive` 不給 `false`）。
+      切換前就設好，可以省停機時間；App 還沒部署過時能不能設，沒有實測，不行的話在 §5.1 第 2 步設：
+
+      | 變數 | 值 | 機密 |
+      |---|---|---|
+      | `GOTRUE_JWT_KEYS` | keygen 產生的檔案的完整內容 | 是 |
+      | `GOTRUE_JWT_SECRET` | 隨機 32 字元以上（例如 `openssl rand -hex 32`）。token 用 `GOTRUE_JWT_KEYS` 簽，但 v2.197.0 沒有這個變數就不啟動（2026-12-14 本機實測） | 是 |
+      | `API_EXTERNAL_URL` | GoTrue App 自己的網址。沒有這個變數也不啟動（同上） | 否 |
+      | `GOTRUE_JWT_AUD` | `authenticated` | 否 |
+      | `GOTRUE_SITE_URL` | 你的 App 的網址。驗證信、magic link 導回這裡 | 否 |
+      | `GOTRUE_URI_ALLOW_LIST` | 允許導回的網址，逗號分隔，例如 `https://<App 網址>/**` | 否 |
+      | `GOTRUE_DISABLE_SIGNUP` | `true`：只收搬過去或用 admin API 建的使用者。要開放自行註冊的，先問平台 | 否 |
+      | `GOTRUE_SMTP_HOST`、`GOTRUE_SMTP_PORT`、`GOTRUE_SMTP_USER`、`GOTRUE_SMTP_PASS`、`GOTRUE_SMTP_ADMIN_EMAIL`、`GOTRUE_SMTP_SENDER_NAME` | 租戶自己的寄信服務。沒有 SMTP 時不能用 email 驗證碼、magic link，也寄不了重設密碼信 | `GOTRUE_SMTP_PASS` 是 |
+      | `GOTRUE_CORS_ALLOWED_HEADERS` | 只有前端會帶 `apikey`、`x-client-info` 時才設：`apikey,x-client-info` | 否 |
+
+      不要設 `DATABASE_URL`、`DIRECT_URL`：由綁定注入（§0）。啟動腳本自己設資料庫相關的 `GOTRUE_DB_*` 與 `PORT`（預設 8080），
+      不必設。`GOTRUE_DB_MAX_POOL_SIZE` 預設 3：GoTrue 最多 2 個實例，共用掉 `tenant_owner` 10 條裡的 6 條，§2.1 的連線數要算進去。
+    - **要讓租戶知道的兩件事**（spec D3、D4）：
+      - 關閉註冊時，用名單外的 email 申請驗證碼回 422（`otp_disabled`），名單內的回 200：別人可以用這個差別試出某個 email 是不是 App 的使用者。
+        第一版接受這個風險；App 的名單本身不能外流的，先問平台。
+      - 平台的匯出（`aigo db export`）只含 `public`，不含 `auth`：使用者名單不在平台的備份裡，租戶要自己用 GoTrue 的 admin API 備份（§8）。
+    - **本機演練範本**（選做，要 docker）：`bash resources/hosted-gotrue/verify-local.sh` 會用 PostgreSQL 17 模擬專屬資料庫，
+      驗空庫、已匯入 `public`、重跑三種情況，結尾印 `PASS`。
+
 13. **Storage、排程與對外呼叫**：
     - **Storage**（`storage.objects` 有資料、程式用 `.storage`）：目標是改用平台 App 檔案（`/open/storage/*`，`hosted-apps.md` §5.2）。
       把檔案搬過去、資料庫裡存的路徑換成平台回的 `file_id`，這段流程本文還沒有實測（2026-12-11），要做時先問平台。
@@ -542,7 +658,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 
 1. **資料量**：Supabase 上的 `SELECT pg_size_pretty(pg_database_size(current_database()))`，以及最近的成長速度。
    超過 20 GB 一定放不下；接近時也要先加大，因為匯入建索引需要額外空間。
-2. **連線數**：App 份數 × 每份連線池大小，分 `tenant_app` 與 `tenant_owner` 兩條算。超過 60／10 就要升機型，
+2. **連線數**：App 份數 × 每份連線池大小，分 `tenant_app` 與 `tenant_owner` 兩條算。用 GoTrue 的（§2 第 12 項），`tenant_owner` 再加 6 條。超過 60／10 就要升機型，
    升完平台還要同步一次連線上限。
 3. **負載**：有大表全表掃描、向量搜尋或長時間批次的，直接說明，讓平台判斷機型。
 
@@ -877,7 +993,55 @@ App 名稱：
     切換前先查：用同一個登入身分呼叫 `GET /api/v1/auth/me`，回應的 `permissions` 有 `system.admin`，或兩個權限都有，權限就夠了。
     權限不夠，或不是這個 App 的建立者、協作者，請租戶的管理員處理，或改由符合的人綁定。
     第 10、11 步要連著做，中間 App 必須維持停止。
-12. **啟動 App**。等新版本就緒。此時外部呼叫端還沒恢復。
+12. **啟動 App**。用 GoTrue 的（§2 第 12 項第二種情況），先做完 §5.1 才啟動。等新版本就緒。此時外部呼叫端還沒恢復。
+
+### 5.1 GoTrue：部署範本、搬使用者（§2 第 12 項第二種情況）
+
+在 §5 第 11 步之後、第 12 步之前做，App 維持停止。§2 第 12 項「用 GoTrue 的事前準備」要先做完。
+順序不能換：`auth` schema 建了之後專屬資料庫就不能再匯入，所以要在第 6–8 步（匯入 `public`、補 GRANT）之後。
+
+1. **匯出 Supabase 的使用者**（App 已停止，名單不會再變）。照 §3 第 1 項的連線方式，排除已刪除與停權中的使用者：
+
+   ```bash
+   docker run --rm --env-file "$HOME/db-cutover/.supa.env" -v "$HOME/db-cutover:/work" postgres:17 psql -X -v ON_ERROR_STOP=1 -c "\copy (SELECT id, email, encrypted_password, email_confirmed_at, raw_user_meta_data FROM auth.users WHERE deleted_at IS NULL AND (banned_until IS NULL OR banned_until <= now())) TO '/work/users.csv' WITH (FORMAT csv, HEADER)"
+   chmod 600 "$HOME/db-cutover/users.csv"
+   ```
+
+   檔案裡有 email 與密碼雜湊，不貼進對話，不 commit。記下列數（`wc -l` 減 1 行標題）。
+2. **綁定 GoTrue App 到專屬資料庫**：同 §5 第 11 步，`url_shape` 一定是 `libpq`（Dashboard 也選 libpq）。
+   GoTrue App 還沒部署過時能不能綁定，沒有實測；被拒的話先停下來問平台，不要先部署。
+   環境變數還沒設的，現在設（§2 第 12 項的表）。
+3. **部署範本**：把範本的兩個檔案複製到一個新目錄，在那個目錄部署（`hosted-apps.md` §3.3）：
+
+   ```bash
+   mkdir -p "$HOME/db-cutover/gotrue-app"
+   cp resources/hosted-gotrue/Dockerfile resources/hosted-gotrue/start.sh "$HOME/db-cutover/gotrue-app/"
+   cd "$HOME/db-cutover/gotrue-app" && aigo hosted deploy --app <GoTrue App 的 id>
+   ```
+
+   第一行在 skill 目錄跑。等部署狀態 `active`。啟動腳本每一步都寫一行 `[aigo-gotrue]` 開頭的日誌（`hosted-apps.md` §8），
+   最後一行是 `step 5: start GoTrue on port 8080`。失敗時有一行 `[aigo-gotrue] FAIL:`，GoTrue 不會啟動，部署也不會 `active`。
+   缺了必要的環境變數時，GoTrue 的 migration 失敗，FAIL 寫的卻是 `step 3: cannot read auth.schema_migrations`（第一次部署）或
+   `step 2: migrate failed for a reason other than 20240612123726`（之後），真正的原因（例如 `required key API_EXTERNAL_URL missing value`）在它前面幾行。
+4. **確認範本啟動完成**：
+   - `curl -fsS https://<GoTrue 網址>/health` 回 200。
+   - `aigo db query --profile db "SELECT count(*) FROM auth.schema_migrations"` 是 75（範本固定的 GoTrue v2.197.0）。
+   - `aigo db query --profile db "SELECT has_schema_privilege('tenant_app', 'auth', 'USAGE')"` 回 false：你的 App 用的 `tenant_app` 讀不到名單與密碼雜湊。
+5. **搬使用者**（在 skill 目錄跑）：
+
+   ```bash
+   uv run --project scripts python scripts/aigo_gotrue.py import --gotrue-url https://<GoTrue 網址> \
+     --keys "$HOME/db-cutover/gotrue-jwt-keys.json" --users "$HOME/db-cutover/users.csv"
+   ```
+
+   - 腳本用金鑰自簽 5 分鐘的 `service_role` token，對每個使用者呼叫 GoTrue 的 `POST /admin/users`，帶原 `id`、`email`、密碼雜湊；
+     有 `raw_user_meta_data` 的帶成 `user_metadata`；`email_confirmed_at` 是空的建成未驗證 email。不直接寫 `auth.users`。
+   - 最後一行是「建立 N、跳過 N、失敗 N」。GoTrue 上已經有同一個 email 的算跳過，所以中斷後可以直接重跑。
+     不印 email、雜湊與 token；失敗的另印第幾筆、HTTP 狀態與 GoTrue 的錯誤代碼。
+   - 結束碼 0：全部成功。1：有失敗或連不上 GoTrue。2：參數或檔案錯誤（例如金鑰檔權限不是 600、網址不是 https）。
+   - 建立加跳過要等於第 1 步的列數。有失敗的，照錯誤代碼處理後重跑；處理不了的停下來，照 §7 決定要不要回退。
+6. **改 App 的驗證來源**（App 仍停止）：在 App 的環境變數把 `AUTH_JWKS_URL` 改成 `https://<GoTrue 網址>/.well-known/jwks.json`，
+   前端用的登入服務網址改成 GoTrue App 的網址（§2 第 12 項「用 GoTrue 的事前準備」）。然後回到 §5 第 12 步啟動 App。
 
 ## 6. 驗收
 
@@ -915,6 +1079,16 @@ App 名稱：
 - [ ] Supabase 那邊：§4 的靜止數字仍然沒變，而且沒有來自 App 的連線。**數字有變表示還有東西在寫舊庫**，
       通常是漏掉的環境變數或漏停的工具。
 - [ ] 改用 AI GO 登入的（§2 第 12 項）：沒登入時開 App 被擋；登入後只看到自己的資料；新增的資料，擁有者欄位是自己。
+- [ ] 用 GoTrue 的（§2 第 12 項第二種情況，§5.1）：
+  - [ ] GoTrue App 部署狀態 `active`；`/health` 回 200；`auth.schema_migrations` 是 75 筆（§5.1 第 4 步）。
+  - [ ] `tenant_app` 碰不到 `auth`：`aigo db query` 查 `has_schema_privilege('tenant_app', 'auth', 'USAGE')` 回 false，
+        `SELECT count(*) FROM information_schema.role_table_grants WHERE grantee = 'tenant_app' AND table_schema = 'auth'` 是 0。
+  - [ ] `aigo db query "SELECT count(*) FROM auth.users"` 等於 §5.1 第 1 步匯出的列數減掉失敗的筆數。
+  - [ ] 請一位搬過去的使用者用原本的 email 與密碼登入：成功；登入後只看到自己的資料；新增的資料，擁有者欄位是他在 Supabase 的原 id。
+        錯的密碼被拒；沒登入時讀不到要登入才能看的資料。
+  - [ ] 關閉註冊的（`GOTRUE_DISABLE_SIGNUP=true`）：用新的 email 註冊（`POST https://<GoTrue 網址>/signup`，body `{"email","password"}`）回 422 `signup_disabled`。
+  - [ ] 有設 SMTP 的：用一位使用者的 email 申請驗證碼或 magic link，收得到信、登得進去（UAT 沒有 SMTP，沒有在 UAT 測過）。
+  - [ ] 連線數：`pg_stat_activity` 裡 `tenant_owner` 的連線數，加上 GoTrue 可能再開的（最多 6 條），沒有超過 10。
 - [ ] 請實際使用者登入走一遍主要功能，確認後才恢復外部呼叫端與自動部署。
 
 日常監看：`aigo db stats --range 24h` 看剩餘空間、連線數、CPU、記憶體。快取命中率平台不提供，
@@ -927,6 +1101,7 @@ App 名稱：
 | 第 3–9 步（還沒改 App 設定） | 啟動 App，恢復寫入來源。 | Supabase 沒被動過。匯入若已成功，專屬資料庫不能再匯入，重來要請平台重開。 |
 | 第 10–11 步 | 解除綁定（若已綁），把記下的連線變數寫回，啟動 App。 | 同上。 |
 | 第 12 步之後 | 先停止 App，再照上一列做。 | App 啟動後寫進專屬資料庫的資料不會回到 Supabase。恢復外部呼叫端之後才回退，會遺失那段期間的新資料。 |
+| 用 GoTrue 的（§5.1） | 另外把 App 的 `AUTH_JWKS_URL` 與登入服務網址改回 Supabase 的，停止 GoTrue App。 | Supabase Auth 沒被動過，使用者照舊登入。切換後在 GoTrue 改的密碼不會回到 Supabase。`auth` schema 留在專屬資料庫，同第一列，不能再匯入。 |
 
 ## 8. 收尾
 
@@ -936,13 +1111,45 @@ App 名稱：
   撤銷 App 用過的 secret 金鑰。舊版的 `service_role` 金鑰要輪替 JWT secret 才會失效，這會讓同專案的 anon 金鑰也一起失效：
   先確認沒有其他 App 或工具在用這個專案的金鑰。專案要關掉的，關掉就一起失效。
 - 刪除本機的封存檔、連線資訊檔、回退值檔，以及 §2 第 10 項存下的回應。這些都含機密或真實資料。
+  用 GoTrue 的，`users.csv`（§5.1 第 1 步）也刪掉；`gotrue-jwt-keys.json` 不刪，備份名單要用。
+- 用 GoTrue 的，名單不在平台的備份裡（§2 第 12 項）。租戶定期用 admin API 備份（在 skill 目錄跑；檔案權限 600，已存在就拒絕）：
+
+  ```bash
+  uv run --project scripts python - https://<GoTrue 網址> "$HOME/db-cutover/gotrue-jwt-keys.json" "$HOME/gotrue-users-$(date +%Y%m%d).json" <<'PY'
+  import json, os, sys
+  sys.path.insert(0, "scripts")
+  import httpx
+  import aigo_gotrue as g
+
+  url, keys, out = sys.argv[1:]
+  base = g._check_base_url(url)
+  token = g.service_role_token(g.load_signing_jwk(keys))
+  users, page = [], 1
+  with httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=30) as client:
+      while True:
+          resp = client.get(f"{base}/admin/users", params={"page": page, "per_page": 1000})
+          resp.raise_for_status()
+          batch = resp.json().get("users") or []
+          users += batch
+          if len(batch) < 1000:
+              break
+          page += 1
+  fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+  with os.fdopen(fd, "w") as f:
+      json.dump(users, f)
+  print(f"{len(users)} 位使用者寫入 {out}")
+  PY
+  ```
+
+  admin API 回的使用者資料沒有密碼雜湊（2026-12-14 本機實測）：用這份備份重建的使用者要重設密碼。
+  要連雜湊一起備份的，本文沒有做法，先問平台。
 - Supabase 專案保留一段觀察期（建議至少一週）再關。關之前把還在讀它的監看工具切走。
-  Auth 或 Storage 暫留 Supabase 的（§2 第 12、13 項），專案要留到它們搬走，它們用的金鑰也不能撤銷。
-- 專案因 Auth 或 Storage 暫留而還開著的：Supabase 上的舊 `public` 表仍然可以用 anon 金鑰加 Supabase 的登入，經 Data API 讀寫。
-  改用 AI GO 登入後，已經離開租戶的人仍然能用舊密碼登入 Supabase。
+  Storage 暫留 Supabase 的（§2 第 13 項），專案要留到它搬走，它用的金鑰也不能撤銷。
+- 專案因 Storage 暫留而還開著的：Supabase 上的舊 `public` 表仍然可以用 anon 金鑰加 Supabase 的登入，經 Data API 讀寫。
+  改用 AI GO 登入或 GoTrue 後，使用者仍然能用舊密碼登入 Supabase，包括已經離開租戶、或在 GoTrue 停用的人。
   觀察期結束、確定不回退後，在 Supabase 上收回 `anon`、`authenticated` 對 `public` 的表與函式的授權。
   Storage 的 policy 還讀 `public` 表的，要先照 §2 第 13 項改掉，再收回。
-- 觀察期內不要對 Supabase 的 `public` 表寫入任何東西，否則兩邊資料分岔後無法回退。暫留的 Auth、Storage 自己的寫入是預期的。
+- 觀察期內不要對 Supabase 的 `public` 表寫入任何東西，否則兩邊資料分岔後無法回退。暫留的 Storage 自己的寫入是預期的。
 
 ## 9. 實際踩過的坑
 

@@ -110,7 +110,7 @@
 > **資料層要逐項看，計畫裡不要先承諾任何一條路**：這一型的資料層靠 BaaS 的 RLS（以 Auth 發的 JWT 判斷權限）、
 > SQL function、DB 內排程與瀏覽器直連的 Data API。方向已定：Supabase 整個退場（`dev-rules.md` 規則 32）。
 > 專屬資料庫的搬遷流程（`supabase-to-dedicated-db.md`）接得住的：以連線字串直連、後端用 secret 金鑰呼叫 Data API（先改成直連）、
-> 只用 `public` schema 的 App；用 `auth.uid()` 的 RLS 改寫、登入換成 AI GO 登入（§2 第 12 項）；Storage 暫留 Supabase 當過渡（§2 第 13 項）；Realtime 改成 App 的 SSE 加 `LISTEN/NOTIFY`（`hosted-apps.md` §7.4）。
+> 只用 `public` schema 的 App；用 `auth.uid()` 的 RLS 改寫、登入換成 AI GO 登入或 App 自己跑的 GoTrue（§2 第 12 項）；Storage 暫留 Supabase 當過渡（§2 第 13 項）；Realtime 改成 App 的 SSE 加 `LISTEN/NOTIFY`（`hosted-apps.md` §7.4）。
 > **接不住的**：在瀏覽器端以 `supabase-js`／REST 讀寫資料（`.from(`、`.rpc(`；只用 `.channel(` 訂閱的接得住）、Edge Functions、DB 內排程（§2 第 13 項）。
 > 平台表也接不住這些機制 ⇒ 有這幾種的，規則 32 的兩個落點都**不涵蓋**。
 > builder 的動作是**把這個落差連同證據當成平台／PO 的決議事項提出來**，不是自己選一條、也不是改規則 32。
@@ -277,7 +277,7 @@
 ### 2.4.5 使用者與登入的落點
 
 登入方式二選一，遷入計畫要寫明選哪一種（**不預設引導**；正本 `member-admin.md` §7.1）。
-原系統用 Supabase Auth 的例外：目標是 AI GO 登入，Supabase Auth 只當過渡（`member-admin.md` §7.1）：
+原系統用 Supabase Auth 的例外：目標是 AI GO 登入，不能成為租戶成員的使用者改用 GoTrue 範本（`member-admin.md` §7.1）：
 
 - **維持原系統自己的登入**：app 照舊自己認人，使用者不必有 AI GO 帳號。
 - **選用 AI GO 登入**：原系統的 `users` 表不搬進 AI GO，先過「租戶成員＋app 角色」這道門，app 自己的名單是第二道，

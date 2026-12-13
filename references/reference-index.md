@@ -30,11 +30,16 @@
 | `references/pre-report-self-grill.md` | 在回報平台問題前執行六輪自審與證據排除。 | 按需 | IDE | 無 |
 | `references/product-line-decision.md` | 判斷 Custom、Hosted 或混合產品線及不可逆模式選擇。 | 按需 | 兩者 | 無 |
 | `references/review-workflow.md` | 用本機工作區與 Python 腳本完成現有 App 的九步盤點。 | 按需 | IDE | 資料結構 |
-| `references/supabase-to-dedicated-db.md` | 引導 Hosted App 的資料庫從外接 Supabase 搬到 AI GO 專屬資料庫：盤點、試跑、停機切換、驗收與回退。 | 按需 | IDE | 業務資料 |
+| `references/supabase-to-dedicated-db.md` | 引導 Hosted App 的資料庫從外接 Supabase 搬到 AI GO 專屬資料庫：盤點、試跑、停機切換、驗收與回退；不能成為租戶成員的使用者改用 GoTrue 範本登入。 | 按需 | IDE | 業務資料 |
 | `references/template-workflow.md` | 盤點模板、取回預覽碼並把效果繫結落成平台資源。 | 按需 | IDE | 資料結構 |
 | `references/troubleshooting.md` | 依症狀與錯誤碼診斷平台、設定、編譯和執行期問題。 | 按需 | 兩者 | 無 |
 | `references/uat-environment.md` | 規劃隔離的 UAT 拓撲、憑證、測試資料與退場。 | 按需 | IDE | 業務資料 |
 | `references/verification-details.md` | 用本機工具執行編譯、資料 CRUD、Action 與發布一致性驗證。 | 按需 | IDE | 業務資料 |
+
+## 範本（IDE 入口）
+
+- `resources/hosted-gotrue/`：GoTrue 範本（Dockerfile、啟動腳本、本機驗證腳本），給不能成為租戶成員的使用者登入。
+  搭配 `scripts/aigo_gotrue.py` 產金鑰與搬使用者；步驟見 `references/supabase-to-dedicated-db.md` §2 第 12 項、§5.1。
 
 ## Builder 入口不載入的內容
 

@@ -1,3 +1,25 @@
+## 1.92.0
+
+### Supabase 搬遷：不能成為租戶成員的使用者改用 GoTrue 範本登入
+
+AI-GO spec `docs/specs/2026-12-11-hosted-app-external-users-design.md` §5（AI-GO PR #2900）。舊做法「Auth 暫留 Supabase 當過渡」作廢。
+
+- `supabase-to-dedicated-db.md` §2 第 12 項第二種情況改寫：用 `resources/hosted-gotrue/` 部署成另一個 public Hosted App，綁同一顆專屬資料庫；
+  使用者沿用 Supabase 原 id 與密碼雜湊，不需要 uid 對照 CSV（寫明與 AI GO 登入那種情況的差別）。
+  新增「用 GoTrue 的事前準備」：盤點 `auth.users`、綁定只能選 `libpq`、App 切換前部署能用環境變數切換驗證來源的版本、
+  `keygen` 產金鑰、環境變數表（含 SMTP、v2.197.0 必填的 `GOTRUE_JWT_SECRET` 與 `API_EXTERNAL_URL`、CORS）、
+  OTP 回應可被用來探測名單（spec D3）、名單不在平台備份裡（spec D4）。
+- App 端：用 GoTrue 的 JWKS 驗 token，`sub` 帶入交易；附 Node.js `jose` 範例。
+- 新增 §5.1：在匯入 `public`、補 GRANT 之後，依序匯出使用者、綁定、部署範本、確認啟動、`aigo_gotrue.py import` 搬使用者、改 App 的驗證來源。
+  §6 加 GoTrue 驗收項目，§7 加回退列，§8 加名單備份指令（admin API，不含密碼雜湊）與刪 `users.csv`。§2.1 連線數加 GoTrue 的 6 條。
+- `scripts/aigo_gotrue.py`（PR #155 合併時沒有寫版本紀錄）：`keygen` 產生 ES256 金鑰（`GOTRUE_JWT_KEYS` 的值，檔案權限 600）；
+  `import` 用 GoTrue admin API 搬 Supabase `auth.users` 匯出檔（`.json`／`.csv`），已存在的 email 跳過，結束碼 0／1／2。
+- 同步改掉其他檔案的「Supabase Auth 暫留」：`hosted-migration-runbook.md`、`migration-workflow.md`、`member-admin.md` §7.1。
+  `reference-index.md` 加範本入口。
+- 2026-12-14 本機實測（PG17 模擬專屬資料庫、範本映像、`keygen` 的 ES256 金鑰）：`import` 建立 2、重跑跳過 2；原密碼登入 200、錯密碼 400；
+  token 是 ES256、`aud=authenticated`、沒有 `iss`；`jose` 範例兩位使用者各自讀到自己的列，改過 `sub` 與不帶 token 讀到 0 列；
+  `tenant_app` 讀 `auth.users` 被拒。UAT 還沒有照本文跑過。
+
 ## 1.91.0
 
 ### 新增 GoTrue Hosted App 範本（非租戶成員的登入）
