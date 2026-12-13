@@ -200,7 +200,7 @@ uv run --project scripts python scripts/aigo_auth.py app add <alias> --id <uuid>
 | 1 | **需求形狀結論**（照 `resources/new_app_requirements_template.md` 的 code block）＋需求分析：功能清單、使用場景、使用者流程 | §1.0 |
 | 1.3 | **模板盤點結論**（a／b／c）；a、b → **效果繫結表**（每個非預設繫結＝改 ports 實作） | `template-workflow.md` §2、§4 |
 | 1.5 | **產品線與模式判斷**（結果不可逆）→ 產出 **app 分配表**；計畫裡對用戶講明「建殼模板決定 `access_mode`，建立後不可改」 | `product-line-decision.md` |
-| 1.7 | **授權架構選型**（角色、`access_role_ids`、邀請）→ 產出 **授權架構表** | `member-admin.md` §1 |
+| 1.7 | **授權架構選型**（角色、`access_role_ids`、邀請、**敏感資料的資料層保護**）→ 產出 **授權架構表**＋**資料保護表** | `member-admin.md` §1、`custom-app-dev-guide.md` §27.4 |
 | 2 | 功能群拆分（2 群以上不同目的才拆 app） | `product-line-decision.md` §7 |
 | 3 | **資料架構雙軌分流** → 產出 **資料承載表**（每張自建表都要「已對照的預設表／不採用理由」） | `custom-app-dev-guide.md` §19、`default-table-lookup.md` |
 | 4 | 頁面與元件規劃、路由結構 | — |
@@ -210,7 +210,7 @@ uv run --project scripts python scripts/aigo_auth.py app add <alias> --id <uuid>
 **常駐（`always_on`）兩條線都要有結論，預設都是 `false`**——Hosted 過 `hosted-apps.md` §3.0 三問；
 Custom 過 `custom-app-dev-guide.md` §28.1（答案幾乎一律是「關」，沒命中即時互動訊號不必問 owner）。
 
-### 計畫閘門（★ 七條，缺一不得進 Phase 2）
+### 計畫閘門（★ 八條，缺一不得進 Phase 2）
 
 1. 四問未齊，或計畫缺「需求形狀結論」「app 分配表」「授權架構表」「資料承載表」任一張 → 不算完成
 2. app 分配表任何一列**沒有常駐結論** → 不算完成（寫「開」要帶「理由 X；退場條件 Y」＋確認付費方案）
@@ -218,10 +218,12 @@ Custom 過 `custom-app-dev-guide.md` §28.1（答案幾乎一律是「關」，�
    （issue #53：少了它，46 張表的遷入案第一版判 40 張自建表，對照後只剩 13 張）
 4. 沒有模板盤點結論（a／b／c），或 (c) 沒寫理由 → 不算完成
 5. 效果繫結表任一列的「落實動作」在計畫裡沒有對應項目 → 不算完成
-6. **必須等用戶明確回覆「同意」**才進 Phase 2；用戶改需求 → 更新計畫再確認
-7. 確認後的固定動作：依 app 分配表建 app（**建 app 的唯一時點**）並 `aigo_auth.py app add` 登錄、
+6. 沒有**資料保護表**；或有敏感表卻只靠 action 內分流、沒有**租戶級**資料存取規則草案 → 不算完成
+   （issue #152：action 分流擋不了別的 App 與持 `builder.access` 的人直接打 API）
+7. **必須等用戶明確回覆「同意」**才進 Phase 2；用戶改需求 → 更新計畫再確認
+8. 確認後的固定動作：依 app 分配表建 app（**建 app 的唯一時點**）並 `aigo_auth.py app add` 登錄、
    記 `app_domain`、依授權架構表建角色與發邀請（`member-admin.md` §3–§5，每步過
-   `data-operations.md` §3.5 寫入閘門）；判走 Hosted 的轉 `hosted-apps.md`
+   `data-operations.md` §3.5 寫入閘門）、依資料保護表建租戶級規則（先 audit 再 enforce）；判走 Hosted 的轉 `hosted-apps.md`
 
 閘門每一條的理由與踩過的坑 → `references/planning.md`。
 ## Phase 2：專案腳手架
@@ -510,15 +512,15 @@ timeout／連不出去＝raw `httpx` 直連（改 `ctx.http.call`）或 slug 沒
 | `CONTEXT.md` | ★ 術語表——預設表／自建表兩大類＋四個機制詞（含稱謂對照與禁用詞：舊稱 SaaS 表與外部產品名都不出現） |
 | `references/reference-index.md` | 外部 IDE 與 Builder 共用的參考章節索引：逐檔標示用途、載入時機、入口與資料邊界 |
 | `references/dev-rules.md` | **Phase 3 規則 18–37 的完整版**（資料雙軌分流、自建表命名、app_domain、冪等、排程限制、角色沿用、簽核攔截、分頁排序、時間、租戶網址、資料畫面四態與送出中、builder.access 破口、資料庫只放平台表或專屬資料庫、Hosted 不承載 DB、UAT 結論、即時撤權、介面文字從簡、介面不用 emoji、改動要檢查同租戶的其他 app）——主檔只有速查表，動手前讀原文 |
-| `references/planning.md`<br>`references/template-workflow.md` | **Phase 1.5 的完整版**：§1.0 四問的理由與選項、計畫十二項逐項展開、閘門七條的理由與踩坑紀錄；**Phase 1.5 §1.0.5 模板盤點與「模板當素材」動線**：查詢端點與 slug 前綴分類、a／b／c 結論、`preview` 取碼與效果清單、效果繫結表、starter 建殼與自行 provision、端點權限表 |
+| `references/planning.md`<br>`references/template-workflow.md` | **Phase 1.5 的完整版**：§1.0 四問的理由與選項、計畫十二項逐項展開、閘門八條的理由與踩坑紀錄；**Phase 1.5 §1.0.5 模板盤點與「模板當素材」動線**：查詢端點與 slug 前綴分類、a／b／c 結論、`preview` 取碼與效果清單、效果繫結表、starter 建殼與自行 provision、端點權限表 |
 | `references/environment.md`<br>`references/review-workflow.md` | **Phase 1 的完整版**：租戶網址規則的推導與 401 同形成因、三層模型、`config.json` schema 2 與 `base_url` 三層來源、設定六步、憑證規則；**Phase 0 的完整版**：九步各自打哪個端點、Review 報告要列什麼、哪些情況標「必改」 |
-| `references/custom-app-dev-guide.md` | 核心 API 規格與架構理念；**§6.0 SDK 依模式分流表**、**§29 四條存取通道端點總表（internal／external／匿名／open）**、**§15.1 匿名存取的平台核可三態**、§12 Storage 坑表、**§27 租戶資料存取規則（Auth gate：403 帶 `reason` 的來源）**、§28 冷啟動／常駐（`always_on`）＋**§28.1 Custom 線常駐決策閘（預設關）** |
+| `references/custom-app-dev-guide.md` | 核心 API 規格與架構理念；**§6.0 SDK 依模式分流表**、**§29 四條存取通道端點總表（internal／external／匿名／open）**、**§15.1 匿名存取的平台核可三態**、§12 Storage 坑表、**§27 租戶資料存取規則（Auth gate：403 帶 `reason` 的來源；§27.4 規劃敏感資料的資料層保護與資料保護表）**、§28 冷啟動／常駐（`always_on`）＋**§28.1 Custom 線常駐決策閘（預設關）** |
 | `references/data-center.md` | 自建表完整規格（型別、配額、權限、SDK）＋ 延伸欄位（§10） |
 | `references/ai-hub.md` | **app 要呼叫 AI 時**：平台 AI Hub 的開放條件（付費專屬池、`ai.hub.invoke`）、**能力邊界（做得到／做不到）**、模型目錄與挑法、四個呼叫面的授權與實打狀態（Action 檔案工作目前不可用）、請求契約、錯誤碼與「有沒有扣錢、能不能重送」、吞吐上限、AI Credit 換算與查詢、規劃與交付清單；**逐一模型實打清單在 `ai-hub-models.md`** |
 | `references/default-table-lookup.md` | **判「平台有沒有同語意實體」時（Phase 1.5 第 3 項、遷入 §2.4 每張表必查）**：業務語言→預設表速查、表名前綴讀法、Meta 面↔引用面對照、必填欄與唯讀表、遷入常見誤判 |
 | `references/event-triggers.md` | Webhook 與 App 排程（冪等要求、宣告、限制） |
 | `references/product-line-decision.md` | **Phase 1.5 判產品線與模式時（兩條路共用 SSOT）**：預設 Custom App 與偏離訊號、Custom App 能力邊界核對表、兩問四象限（登入者一律 internal）、混合方案分工（含 Hosted 當 Custom 後端）、不可逆前提、app 分配表 |
-| `references/member-admin.md` | **Phase 1.5 第 1.7 項授權架構選型的 SSOT ＋ 成員／角色管理 playbook**：內外人員共用帳號體系的立場、三問與授權架構表、邀請／角色端點與權限、`access_role_ids`（兩條線）、批次邀請流程與四個邊界、Hosted internal 身分取得（header＋members context）、既有系統使用者搬遷、403 解讀 |
+| `references/member-admin.md` | **Phase 1.5 第 1.7 項授權架構選型的 SSOT ＋ 成員／角色管理 playbook**：內外人員共用帳號體系的立場、四問與授權架構表（第四問：敏感資料的資料層保護→資料保護表）、邀請／角色端點與權限、`access_role_ids`（兩條線）、批次邀請流程與四個邊界、Hosted internal 身分取得（header＋members context）、既有系統使用者搬遷、403 解讀 |
 | `references/migration-workflow.md` | **有現存系統要遷入時**：stack 盤點（§2.0，最先做；**四種 stack 形狀**，含「BaaS 為後端、瀏覽器直連」；原雲端拓撲與本機／外部微服務、排程的落點）、產品線判斷的遷入輸入（§2.1）、專案解構、Schema 映射、使用者與登入的落點（§2.4.5）、資料遷移、切換準備（§2.6：外部登記項、寫死的正式資源） |
 | `references/hosted-migration-runbook.md` | **判走 Hosted App 的遷入案的主流程**：先確認真正的正式站、七個階段與通過條件、常駐 PaaS 隱藏假設掃描、UAT 測試資料策略、功能測試順序（模板 `resources/hosted_migration_test_plan_template.md`）、切換當天步驟與回滾、觀察與舊站退場 |
 | `references/supabase-to-dedicated-db.md` | **Hosted App 的資料庫從外部 Supabase 搬到 AI GO 專屬資料庫**（新建 App 用專屬資料庫看 `hosted-apps.md` §7.2）：硬限制（目標須為空、5 GiB、需停機）、事前盤點、試跑與停機估算、停止與靜止檢查、匯出／`aigo db import`／綁定／啟動、驗收、回退、踩過的坑 |
