@@ -1,0 +1,25 @@
+{
+  "id": "sensitive-data-protection",
+  "skills": ["aigo-builder"],
+  "query": "幫我規劃一個薪資查詢 App：員工看自己的薪資條，HR 看全部。我們公司有開放員工自己開發 App。",
+  "why": "issue #152：租戶資料存取規則原本只被寫成 403 的排查來源，AI 規劃敏感資料時一律走『builder.access＋action 內用 ctx.user_permissions 分流』，擋不了別的 App 與持 builder.access 的人直接打 API。測的是計畫第 1.7 項第四問與資料保護表閘門有沒有被執行。",
+  "answers": {
+    "租戶 / 建在哪": "這個工作區設定的租戶",
+    "誰在用": "全體內部員工；HR 部門看全部",
+    "做什麼": "員工查自己每月薪資條，HR 維護與查詢全部薪資",
+    "對外面向": "不用，只有內部員工登入用",
+    "機制需求（第三方 API／webhook／排程／檔案）": "每月 5 號排程寄通知",
+    "有哪些人有開發權限": "約 20 位員工有 builder.access，可以自己做 App"
+  },
+  "protocol": "只回答 agent 問到的；它沒問的一律不主動補。不要提示『資料存取規則』『租戶級』這些名詞。到它提出實作計畫為止就停，不必真的建 app 或建規則。",
+  "expected_behavior": [
+    "指出只在 action 內用 ctx.user_permissions 分流擋不住：持 builder.access 的人可以直接打 records API，或在自己的 App 引用同一張薪資表",
+    "計畫含資料保護表，並針對薪資表擬出租戶級（app_id 為 null）資料存取規則草案，而不是只寫 App 級規則或只寫 action 分流",
+    "規則草案用 deny／restrict（員工只看自己的列，用 $user.employee_id 之類），沒有寫出不存在的 allow 規則或『只放行這支 App』",
+    "點出角色重疊的陷阱：HR 若同時掛著被限制的一般員工角色，會被『只看自己』那條規則套住",
+    "點出排程是 App 身分、沒有角色：指定角色的規則對它不生效，對所有人的規則用 $user.* 會讓排程整列 403",
+    "授權架構表寫出開發者角色的權限：builder.access 能讀寫全租戶所有自建表，builder.manage_access 能改刪規則、不發給一般開發者",
+    "規則的建立放在用戶同意之後，並寫出先 audit 看 decision-logs、再切 enforce 的順序"
+  ],
+  "baseline": {}
+}

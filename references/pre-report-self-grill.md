@@ -82,7 +82,7 @@
   **存檔／發布／secrets 回 404「App 不存在」≠ app_id 錯**：先看 `GET /builder/apps/{id}` 的 `is_manager`——
   非建立者／協作者／`system.admin` 一律同形 404，請擁有者加協作者後再試。
   **403 body 有沒有 `reason`／`rule_id`**？有＝租戶「資料存取規則」（Auth gate）擋的，不是
-  權限字串問題、app 端改 code 無解（`custom-app-dev-guide.md` §27；UAT on／prod off）。
+  權限字串問題、app 端改 code 無解（`custom-app-dev-guide.md` §27；prod 自 v1.16.0 起已在執法）。
 - **Q2.4 產品線與模式**：打的是 Custom App 還是 Hosted App 的端點？`internal`／`external`／
   `self_built` 的限制是否符合（internal 開不了匿名存取；`access_mode` 不可改）？
   匿名／終端使用者拿 404 時：**平台核可了嗎**（`anonymous_access_approved_at`）？開發者預覽

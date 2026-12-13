@@ -655,7 +655,8 @@ action 以 `ctx.secrets` 讀取（Builder 沒有 runtime-settings 這支 GET，�
   已在 prod；`POLICY_GATE_MODE` 現況見下一行）：`/open/*` 的呼叫身分是 **app**（沒有 user）——`deny` 規則照擋（403 body 帶
   `reason`／`rule_id`）；`restrict` 規則只要 `where_dsl` 用到 `$user.*` 就**解不出→整列判 deny**
   （D28），所以租戶一開「依員工過濾」類規則，hosted app 的 Open Proxy 讀取會直接 403 而不是少列。
-  遷入案的資料層改寫前把這條告訴租戶：對 app 身分要另設不帶 `$user.*` 的規則、或用 app 級規則放行；
+  遷入案的資料層改寫前把這條告訴租戶：用到 `$user.*` 的規則要指定對象角色（`subject_role_ids` 不留空）——App 身分沒有角色，指定角色的規則對它不生效；
+  代價是 App 身分讀得到整張表，依登入者過濾要在 App 伺服端做。規則沒有 allow，「用 app 級規則放行」做不到；
   app 端改 code 無解 → `custom-app-dev-guide.md` §27
 - ⚠️ **`POLICY_GATE_MODE` 現況（2026-10-02）**：UAT 已 on；**prod manifest 於 2026-09-17 改 on（commit `00d4c86c`），
   v1.15.3、v1.15.4 沒帶上，v1.16.0 帶上了**（2026-10-02 核 tag 的 `infra/k8s/prod/backend.yaml`；prod 已跑 v1.16.0）。

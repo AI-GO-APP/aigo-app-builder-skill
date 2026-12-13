@@ -1745,9 +1745,13 @@ DELETE /api/v1/builder/apps/{app_id}   （builder.access；實測回 200，之�
 > 「哪個角色對哪張表能做什麼、看得到哪幾列／哪幾欄」，由**平台**在資料函式層執法，
 > app 不用也不該各自實作一套。
 
-**現況（2026-09-07）**：規則 API、explain、拒絕紀錄、Builder 分頁等**程式面已隨 v1.13.0 上 prod**
-（2026-09-07 當時以 prod openapi 核對），但執法開關 `POLICY_GATE_MODE` **UAT＝on、prod＝off**（核自 k8s manifest）。
-prod 切 on 前規則只會被記錄（audit）不會生效；切 on 後本節全部成立。**新開發的 app 現在就按本節寫**，切 on 時才不用回頭救。
+**現況（2026-12-11）：prod 已在執法**。執法開關 `POLICY_GATE_MODE` 自平台 v1.16.0 起 prod＝on
+（`hosted-apps.md` §5 末條）；2026-12-11 在客戶的 prod 租戶實打，`GET /api/v1/data-policy/rules` 回
+`policy_gate_mode: "on"`，租戶級 deny 規則讓直接打 records 回 403（§27.4 實測表）。
+本節 2026-09-07 初稿時 prod 還是 off，舊文件、舊對話裡「prod off、規則不生效」的說法都已過時。
+
+> ★ **規劃時就要用到本節，不只是 403 排查**：app 有敏感資料（薪資、個資、考核……）時，
+> 資料層保護只能靠租戶級規則——action 內分流擋不了別的 App 與直接打 API（§27.4）。
 
 ### 27.1 規則長什麼樣、掛在哪
 
@@ -1759,6 +1763,23 @@ prod 切 on 前規則只會被記錄（audit）不會生效；切 on 後本節�
   `op` ∈ eq/ne/in/not_in/lt/lte/gt/gte/is_null，值可為 `$user.id`／`$user.employee_id`／
   `$user.role_ids`／`$user.department_id`／`$user.manager_id`）與 **`hide_columns`**（欄遮蔽）。
   另有 `kind=script` 的 Python 規則跑在租戶專屬 policy-runner（200 ms 逾時，app 碰不到）
+- **欄位值域**（2026-12-11 prod 的 422 訊息原文）：`effect` ∈ `deny`／`restrict`，**沒有 allow**；
+  `resource_type` ∈ `dc_table`／`erp_table`；`verb` ∈ `*`／`create`／`delete`／`read`／`update`；
+  `kind` ∈ `declarative`／`script`。`name` **必填**（缺了 422）；自建表的 `resource_id` 填表的
+  **實體名 `physical_name`**（或 `*`），不是顯示名
+- **`kind=script` 規則不要替租戶寫**：帶 `effect` 回 422「script 列不得帶此欄位」，程式介面本 skill 沒有文件；
+  存檔時**不檢查 Python 語法**（`code: "x = ("` 照樣 201，錯誤要到求值時才浮現）；`subject_role_ids`／`where_dsl`／
+  `hide_columns` 帶**空陣列** `[]` 回 **500**、規則沒建出來——script 列這三欄要整個省略或給 `null`
+  （2026-12-11 測試租戶實打）。宣告式（`declarative`）做得到的就用宣告式
+- **判定以使用者角色為準，擁有者也不豁免**：`subject_role_ids` 為空、或與呼叫者的角色有交集才命中
+  （核自 `services/data_policy/evaluator.py`）；`system.admin` **沒有**豁免（2026-12-11 prod：deny 對象設成
+  「擁有者」角色，擁有者本人直接打 records 也 403）。經由 App 呼叫時判的也是使用者角色——explain 回
+  `principal: {kind: "user", role_ids: […]}`
+- **多條規則疊加取最嚴**：任一 deny ⇒ deny；`restrict` 的 `where` 全部 AND；`hide_columns` 取聯集
+  （核自 `services/data_policy/matcher.py`）。一人掛多個角色時，任一角色命中的限制都會套到他身上
+- **App 身分沒有角色**：排程、webhook、Hosted `/open/*` 這類 App 身分的呼叫，指定角色的規則一律不命中，
+  只有「對所有人」（`subject_role_ids` 為空）的規則套得到；那種規則若用到 `$user.*`，對 App 身分解不出→整列 deny
+  （核自 `evaluator.py`，未實打）
 - 生命週期：建立時 `enabled=false`、`mode=audit`；切 `enforce` 前必過 dry-run（重放最近 100 筆
   拒絕紀錄、錯誤 0 筆才准）。`GET /apps/{app_id}/data-policy/explain?role_ids=…` 回合成視圖
   （每表每動詞 `open`｜`restricted`｜`denied`｜`unreferenced`），與執法走同一條求值路徑。
@@ -1774,7 +1795,8 @@ prod 切 on 前規則只會被記錄（audit）不會生效；切 on 後本節�
   hide）；**write 面仍不放行 `id`／`created_at`／`updated_at`**（落地值不經綁定參數，fail-closed 判
   `policy_invalid`）——「只准改近期建立的列」這類規則 read 通、write 403 是設計
 - 產品定位（ADR 0029，2026-08-18 定案）：AI GO 是**租戶自擔授權責任的 PaaS**——規則由租戶訂、
-  平台執法；app 開發者的責任是把 403 接好、不是替租戶決定誰能看什麼
+  平台執法。**這不代表 AI 可以不提**：規劃時看到敏感資料，要主動擬規則草案交租戶管理員確認（§27.4）；
+  寫 code 時再把 403 接好（§27.2）。「誰能看什麼」最後由租戶拍板，但不提出來，租戶通常不知道有這層可用
 
 ### 27.2 ★ app 會撞到什麼（寫 code 時就要接住）
 
@@ -1791,15 +1813,21 @@ prod 切 on 前規則只會被記錄（audit）不會生效；切 on 後本節�
 - **403 body 的 `reason` 才是分辨鍵**：同樣 403，`builder.access` 破口（`data-center.md` §7.5）、
   `ctx.erp` 白名單、Egress 都沒有 `reason`。有 `reason` ＝ 租戶規則擋的，**app 端改 code 無解**，
   把 `rule_id` 轉給租戶管理員到「資料存取規則」分頁看
-- **規則是 per-app 的**：`principal.app_id` 認的是「這次呼叫走哪支 app 的資料入口」，同一張表
-  被兩支 app 引用要各自設規則——別假設別支 app 的限制會延伸過來
+- **App 級規則只管經過那支 App 的存取；擋得住所有入口的只有租戶級規則**：規則的 `app_id` 要是 NULL
+  （租戶級）或等於這次呼叫經過的 App 才命中（核自 `services/data_policy/matcher.py` 的 `rule_matches`）。
+  直接打 `/api/v1/data-center/tables/{key}/records` 沒有經過任何 App，只會命中租戶級規則；別的開發者
+  在自己的 App 引用同一張表，命中的是租戶級規則加上他那支 App 的規則。所以 A App 的 App 級規則
+  不會延伸到 B App，也擋不了直接存取——要保護表本身，用租戶級規則（§27.4）
+- **沒有 allow，所以做不到「只放行某支 App」**：規則只能收窄，判定又看使用者角色，分不出「從 A App 進來」
+  與「直接存取」。資料層的界線只能用平台角色劃
 - 前端要有降級：清單少了幾欄、少了幾列是**預期行為**，不是 bug；別把 hide 欄位寫死在
   `order_by`／`filters`：`filters`／search 指到 hide 欄位回 400「未授權的篩選欄位」（與欄位不存在同形），
   `order_by` 指到 hide 欄位被靜默略過——都不是 403；`policy_invalid` 只在規則自身引用越權欄位、或所有
   可投影欄位全被 hide 時出現（核自 `app_data_proxy.py` 的 `_build_filter_clause`／`_build_order_clause`）
 - Server Action 的 `ctx.db.*` 與前端 SDK 都在執法範圍；匯入、審批回呼、模板安裝走 system 身分不套人軸
 - **不要在 action 裡自己重做一套角色→表的判斷去「補強」**：規則歸租戶管、平台執法；action 只做
-  業務層分流（`ctx.user_permissions`），資料層交給 gate
+  業務層分流（`ctx.user_permissions`），資料層交給 gate。**反過來也成立**：只在 action 分流、資料層沒有
+  租戶級規則，敏感表對所有持 `builder.access` 的人是敞開的（§27.4）
 
 ### 27.3 v0 的 app 側自律模板（`auth_gate`）——與 27.1 不是同一套
 
@@ -1810,7 +1838,68 @@ user_attrs=…)` 拿 `(allow, row_filter, columns)`，**row_filter 要自己接�
 `builder.access` 都能改——是自律模型，平台側 v1（27.1）才是執法點。
 ⚠️ 它讀 `ctx.user_role_ids`，**runner 今天（2026-09-07 main）還沒有這個屬性**（接線分支未 merge），
 模組會退回空清單＝「沒有任何角色」，只有 `entity_id="*"` 的規則列會命中——方向是更嚴不是誤放行，
-但表示 v0 模板現階段**做不到依角色放行**。要人軸控管請等 v1 切 on，不要再擴 v0。
+但表示 v0 模板現階段**做不到依角色放行**。v1 在 prod 已 on，要人軸控管用 27.1 的規則，不要再擴 v0。
+
+### 27.4 ★ 規劃時：敏感資料的資料層保護（計畫第 1.7 項第四問）
+
+**為什麼 action 內分流不夠**：`dev-rules.md` 規則 23 的 `ctx.user_permissions` 分流只管「從這支 App 進來」。
+持 `builder.access` 的人有兩條路繞過它：
+
+1. **直接打 REST**：`/api/v1/data-center/tables/{key}/records` 對使用者本人的 JWT **不檢查 App 引用**
+   （核自 `services/data_center/app_scope.py`：`app_id is None`＝租戶使用者本人，不需引用），
+   全租戶每一張自建表都能查、增、改、刪（`data-center.md` §2）
+2. **在自己的 App 引用同一張表**：引用不限於建表的那支 App
+
+能同時擋住這兩條路的，只有**租戶級**資料存取規則（§27.2「App 級規則只管經過那支 App 的存取」）。
+租戶一開放員工自行開發（發 `builder.access`），這一題就不能省。
+
+**2026-12-11 prod 實測**（客戶的 prod 租戶；測試表與 4 條租戶級規則，`app_id` 為 null；擁有者的使用者 JWT
+**直接**打 `GET /api/v1/data-center/tables/{key}/records`，不經任何 App；測後規則與測試表都已刪除）：
+
+| 規則 | 結果 |
+|---|---|
+| 無規則 | 200 |
+| `effect=deny`、`verb=read`、`subject_role_ids=[]` | **403** `{"reason":"policy_denied","rule_id":…}` |
+| deny，只對某個本人沒有的角色 | 200（指定角色有效） |
+| deny，對「擁有者」角色 | **403**（`system.admin` 不豁免） |
+| 同上規則（只擋 read），改打 `POST …/records` | 201（只管指定的動詞） |
+| `effect=restrict`、`hide_columns=["note"]` | 200，回應沒有 `note` 欄 |
+
+另實測：新規則是 `enabled=false`、`mode=audit`；沒有拒絕紀錄時 `PATCH …/enabled`、`PATCH …/mode {"mode":"enforce"}` 直接 200。
+
+**規劃步驟**（產出「資料保護表」，與授權架構表並列；`member-admin.md` §1 第四問）：
+
+1. **列敏感表與敏感欄**：薪資、個資（身分證、住址、電話）、考核、醫療、財務明細……沒有就寫「無敏感資料」，這題就結束
+2. **每張表定三件事**：哪些角色**完全不能碰**（`deny`，可只擋某些動詞）；哪些角色**只能看自己的列**
+   （`restrict` 的 `where_dsl`，例：`{field: "employee_id", op: "eq", value: "$user.employee_id"}`）；
+   哪些角色**看不到哪幾欄**（`restrict` 的 `hide_columns`）
+3. **查角色重疊**：規則疊加取最嚴（§27.1），一人多角色時任一角色的限制都會套上。有權看全表的人
+   不能同時掛被限制的角色——例如 HR 也掛著「一般員工」，「一般員工只看自己」那條會讓 HR 也只看到自己。
+   角色要設計成互斥，或規則只對「不該看」的角色下
+4. **查 App 身分的路徑**：排程、webhook、Hosted `/open/*` 要讀這張表時，指定角色的規則對它們不生效；
+   「對所有人」的規則若用 `$user.*`，它們會整列 403（§27.1 末條）
+5. **查外部人員**：沒有員工列的帳號，`$user.employee_id` 類值解不出→整列 deny（`member-admin.md` §1 陷阱）
+6. **寫成租戶級規則草案**（JSON，`resource_id` 用實體名、`name` 必填）放進計畫，交租戶管理員確認
+7. **上線順序**：用戶同意後才建（建立屬寫入，過 `data-operations.md` §3.5 寫入閘門）→ 先 `enabled=true`
+   留在 `audit`，用 decision-logs 看會擋到誰 → 確認後切 `enforce` → 用一般員工帳號實測 App 的關鍵路徑
+
+**資料保護表**：
+
+```
+| 表（實體名） | 敏感欄 | 角色 → 處置（deny 動詞／只看自己的列／隱藏欄） | 排程／webhook 會讀嗎 | 規則草案 |
+```
+
+沒有敏感資料就一列：`| — | — | 無敏感資料，不設規則 | — | — |`。
+
+**租戶開放員工自行開發時的角色設計**（同一張授權架構表裡寫清楚）：
+
+- `builder.access`：可讀寫全租戶所有自建表（上面第 1 條路）。發給誰，誰就碰得到所有沒被規則保護的表
+- `builder.manage_access`：可以**改、刪資料存取規則**（§27.1 寫入權），等於能拆掉保護——不能發給一般開發者
+- `builder.publish`：誰把關上線（App 改版、常駐這類設定也是這一把，§28）
+- 一般開發者角色本身也要列進資料保護表：敏感表對它通常是 `deny`
+
+**未實測**：只有 `builder.access` 的非管理員帳號本人、資料中心 UI、App action（`ctx.db`）路徑的實打結果。
+多角色疊加、App 身分不套指定角色的規則兩項是核自原始碼，未實打。
 
 ## 28. 執行模式：冷啟動／常駐（`always_on`，租戶自選；v1.13.0 起上 prod）
 
