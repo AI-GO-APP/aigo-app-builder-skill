@@ -606,7 +606,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
       - 前端從瀏覽器跨網域呼叫 GoTrue：v2.197.0 預設允許任何來源，也允許 `authorization`、`content-type`；
         帶 `apikey`、`x-client-info` 標頭（`supabase-js` 這類套件會帶）的預檢會被拒，要設 `GOTRUE_CORS_ALLOWED_HEADERS=apikey,x-client-info`（2026-12-14 本機以 curl 實測，沒有用瀏覽器測）。
     - **建立 GoTrue App，用另一個 Profile**：`aigo hosted create` 會把這個 App 的 Deploy Token 寫進它用的 Profile，
-      那個 Profile 之後不能再跑 `aigo db` 指令（§1），停機中的 `aigo db import` 會被拒。所以另開一個只給 GoTrue 用的 Profile（UAT 兩行都加 `--uat`）：
+      那個 Profile 之後不能再跑 `aigo db` 指令（§1），停機中的 `aigo db import` 會被拒。所以另開一個只給 GoTrue 用的 Profile。UAT 只在 `aigo login` 加 `--uat`，`gotrue` Profile 就連 UAT；`create`、`deploy` 沒有 `--uat` 選項，不加：
 
       ```bash
       aigo login --profile gotrue --workspace <租戶子網域>
@@ -1031,7 +1031,8 @@ App 名稱：
 2. **綁定 GoTrue App 到專屬資料庫**：同 §5 第 11 步，`url_shape` 一定是 `libpq`（Dashboard 也選 libpq）。
    環境變數還沒設的，現在設（§2 第 12 項的表）。
    GoTrue App 還沒部署過時能不能綁定，沒有實測。被拒時不要先部署（沒有 `DIRECT_URL` 一定失敗），也不要讓停機一直延長：
-   照 §7「用 GoTrue 的」那一列回退，把錯誤訊息交給平台，等答覆再排下一次切換。
+   照 §7「第 10–11 步」那一列（解除你的 App 的綁定、寫回記下的連線變數、啟動 App），再加「用 GoTrue 的」那一列回退，把錯誤訊息交給平台，等答覆再排下一次切換。
+   `public` 已經匯入，下次切換前要先請平台重開專屬資料庫（§0：至少 24 小時加 1 小時）。這個未知最好在 UAT 演練時先確認。
 3. **部署範本**：把範本的兩個檔案複製到一個新目錄，在那個目錄部署（`hosted-apps.md` §3.3）：
 
    ```bash
@@ -1044,8 +1045,8 @@ App 名稱：
    最後一行是 `step 5: start GoTrue on port 8080`。失敗時有一行 `[aigo-gotrue] FAIL:`，GoTrue 不會啟動，部署也不會 `active`。
    缺了必要的環境變數時，GoTrue 的 migration 失敗，FAIL 寫的卻是 `step 3: cannot read auth.schema_migrations`（第一次部署）或
    `step 2: migrate failed for a reason other than 20240612123726`（之後），真正的原因（例如 `required key API_EXTERNAL_URL missing value`）在它前面幾行。
-   - 失敗時：照原因改好環境變數，在同一個目錄再跑一次 `aigo hosted deploy --profile gotrue --yes`。
-   - 第二次還失敗，或部署一直排隊不開始（spec §8：失敗的部署可能卡住這個 App 之後的部署）：不要反覆重試，照 §7「用 GoTrue 的」那一列回退，把日誌交給平台。
+   - 失敗時：照原因改好環境變數，在同一個目錄再跑一次 `aigo hosted deploy --profile gotrue --app <GoTrue App 的 id> --yes`。
+   - 第二次還失敗，或部署一直排隊不開始（spec §8：失敗的部署可能卡住這個 App 之後的部署）：不要反覆重試，照 §7「第 10–11 步」那一列（解除你的 App 的綁定、寫回記下的連線變數、啟動 App），再加「用 GoTrue 的」那一列回退，把日誌交給平台。下次切換前同樣要請平台重開專屬資料庫（§0）。
 4. **確認範本啟動完成**：
    - `curl -fsS https://<GoTrue 網址>/health` 回 200。
    - `aigo db query "SELECT count(*) FROM auth.schema_migrations"` 是 75（範本固定的 GoTrue v2.197.0）。
@@ -1126,7 +1127,7 @@ App 名稱：
 | 第 3–9 步（還沒改 App 設定） | 啟動 App，恢復寫入來源。 | Supabase 沒被動過。匯入若已成功，專屬資料庫不能再匯入，重來要請平台重開。 |
 | 第 10–11 步 | 解除綁定（若已綁），把記下的連線變數寫回，啟動 App。 | 同上。 |
 | 第 12 步之後 | 先停止 App，再照上一列做。 | App 啟動後寫進專屬資料庫的資料不會回到 Supabase。恢復外部呼叫端之後才回退，會遺失那段期間的新資料。 |
-| 用 GoTrue 的（§5.1） | 另外把 App 的 `AUTH_JWKS_URL` 與登入服務網址改回 Supabase 的，停止 GoTrue App。 | Supabase Auth 沒被動過，使用者照舊登入。切換後在 GoTrue 改的密碼不會回到 Supabase。`auth` schema 留在專屬資料庫，同第一列，不能再匯入。 |
+| 用 GoTrue 的（§5.1） | 照上面卡住的那一步對應的列做，另外把 App 的 `AUTH_JWKS_URL` 與登入服務網址改回 Supabase 的，停止 GoTrue App。 | Supabase Auth 沒被動過，使用者照舊登入。切換後在 GoTrue 改的密碼不會回到 Supabase。`auth` schema 留在專屬資料庫，同第一列，不能再匯入。 |
 
 ## 8. 收尾
 
