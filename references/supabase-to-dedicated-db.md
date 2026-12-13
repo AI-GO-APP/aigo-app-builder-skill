@@ -484,7 +484,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
       不要把這個標頭當成同一租戶各 App 之間的信任邊界。
     - 改用 GoTrue 的：App 在伺服器端用 GoTrue 的 JWKS（`https://<GoTrue 網址>/.well-known/jwks.json`）驗 `Authorization: Bearer` 的 token，
       檢查演算法（ES256）、`aud` 是 `authenticated`、沒有過期，驗過才把 `sub` 帶入交易。不要直接相信瀏覽器傳來的使用者 id。
-      GoTrue v2.197.0 簽的 token 沒有 `iss`，不要檢查 `iss`。Node.js 用 `jose` 的寫法（2026-12-14 本機實測：兩位使用者各自讀到自己的列，
+      範本沒設 `GOTRUE_JWT_ISSUER`，GoTrue v2.197.0 簽的 token 沒有 `iss`，不要檢查 `iss`。Node.js 用 `jose` 的寫法（2026-12-14 本機實測：兩位使用者各自讀到自己的列，
       改過 `sub` 的 token 與不帶 token 都讀到 0 列，交易結束後同一條連線上的 `request.jwt.claims` 是空的）：
 
       ```js
@@ -578,19 +578,26 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
       SELECT count(*) AS total,
              count(*) FILTER (WHERE email IS NULL OR email = '') AS no_email,
              count(*) FILTER (WHERE encrypted_password IS NULL OR encrypted_password = '') AS no_password,
-             count(*) FILTER (WHERE deleted_at IS NOT NULL OR banned_until > now()) AS deleted_or_banned
+             count(*) FILTER (WHERE deleted_at IS NOT NULL OR banned_until > now()) AS deleted_or_banned,
+             count(*) FILTER (WHERE raw_app_meta_data - 'provider' - 'providers' <> '{}'::jsonb) AS custom_app_meta,
+             count(*) FILTER (WHERE phone IS NOT NULL AND phone <> '') AS has_phone
       FROM auth.users;
       SELECT provider, count(*) FROM auth.identities GROUP BY provider;
+      SELECT count(*) AS mfa_factors FROM auth.mfa_factors;
       ```
 
       - `no_email` 不是 0：沒有 email 的使用者（例如只用手機）搬不了，搬遷腳本會把他們算成失敗。先停下來問平台。
       - `no_password` 不是 0：這些人會被建成沒有密碼的使用者，只能用 email 驗證碼或 magic link 登入，要有 SMTP（下面的環境變數）。
         `auth.identities` 有 `email` 以外的 provider（例如 `google`）的，用 OAuth 登入與搬 `auth.identities` 本文沒有測過，先停下來問平台。
       - `deleted_or_banned`：§5.1 第 1 步的匯出會排除這些人。搬遷腳本不帶停權狀態，不排除的話，被停權的人搬過去就能登入。
-    - **綁定只能選 `libpq`**：範本的啟動腳本用 `psql` 讀 `DIRECT_URL`。`prisma` 形狀的連線字串帶 `sslaccept` 參數，`psql` 不認得，啟動腳本第 1 步就失敗。
+      - `custom_app_meta`、`has_phone`、`mfa_factors` 任一個不是 0：搬遷腳本只帶 id、email、密碼雜湊、email 是否驗證、`raw_user_meta_data`，
+        不帶 `raw_app_meta_data`（例如存在裡面的角色）、手機號碼與 MFA。搬過去後依賴這些的權限或登入保護會不見，先停下來問平台。
+    - **綁定只能選 `libpq`**：範本的啟動腳本用 `psql` 讀 `DIRECT_URL`。`prisma` 形狀的連線字串帶 `sslaccept` 參數，`psql` 不認得，啟動腳本在第 1 步之前就失敗（日誌 `FAIL: cannot take startup lock`）。
       這只限 GoTrue 那個 App 的綁定；你的 App 照第 5 項選自己的形狀。
     - **App 改成能切換驗證來源的版本，切換前部署**：App 停止後不能部署（§4 開頭），所以 App 不能在切換時才改程式。
       把驗 token 的 JWKS 網址與前端呼叫的登入服務網址做成環境變數，切換前指 Supabase，切換時（§5.1 第 6 步）改指 GoTrue，App 仍停止，不用重新部署。
+      切換後 Supabase 發的 token 與 refresh token 都不能用，**所有使用者都要重新登入一次**（密碼不變）。§4 第 1 步通知使用者時一併說；
+      前端拿到 401 或 refresh 失敗時要導回登入頁，不要卡在錯誤畫面。
       - 驗 token：照上面的 `jose` 寫法，`AUTH_JWKS_URL` 先設成 `https://<Supabase 專案 ref>.supabase.co/auth/v1/.well-known/jwks.json`。
         部署後在 Supabase 上用 App 登入一次，確認驗得過。
       - 前端：登入服務的網址不能在 build 時寫死（例如 `NEXT_PUBLIC_*` 會在 build 時內嵌，改環境變數要重新 build），改成執行期由 App 後端提供。
@@ -598,8 +605,16 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
         Supabase 的 Auth 在 `https://<Supabase 專案 ref>.supabase.co/auth/v1` 下。前端用 `supabase-js` 直接連 GoTrue 範本，本文沒有測過（spec §9），要用的話在 §3 試跑時先測。
       - 前端從瀏覽器跨網域呼叫 GoTrue：v2.197.0 預設允許任何來源，也允許 `authorization`、`content-type`；
         帶 `apikey`、`x-client-info` 標頭（`supabase-js` 這類套件會帶）的預檢會被拒，要設 `GOTRUE_CORS_ALLOWED_HEADERS=apikey,x-client-info`（2026-12-14 本機以 curl 實測，沒有用瀏覽器測）。
-    - **建立 GoTrue App**：`aigo hosted create --slug <slug> --name <顯示名稱>`（`hosted-apps.md` §3.3），記下 App id 與網址
-      （`https://<slug>.deploy.ai-go.app`，以詳情頁或 `aigo hosted list` 顯示的為準）。可見度維持預設的 public。
+    - **建立 GoTrue App，用另一個 Profile**：`aigo hosted create` 會把這個 App 的 Deploy Token 寫進它用的 Profile，
+      那個 Profile 之後不能再跑 `aigo db` 指令（§1），停機中的 `aigo db import` 會被拒。所以另開一個只給 GoTrue 用的 Profile（UAT 兩行都加 `--uat`）：
+
+      ```bash
+      aigo login --profile gotrue --workspace <租戶子網域>
+      aigo hosted create --profile gotrue --slug <slug> --name <顯示名稱> --visibility public
+      ```
+
+      之後對 GoTrue App 的 `aigo hosted` 指令都帶 `--profile gotrue`；`aigo db` 指令照 §1 用原本的 Profile，不要用 `gotrue`。
+      記下 App id 與網址（`https://<slug>.deploy.ai-go.app`，以詳情頁或 `aigo hosted list --profile gotrue` 顯示的為準）。
       **還不要部署**：沒有綁定時啟動腳本第一行就因為沒有 `DIRECT_URL` 結束，部署失敗；失敗的部署可能卡住這個 App 之後的部署（spec §8，原因沒查）。
     - **產生簽章金鑰**（在 skill 目錄跑）：
 
@@ -610,7 +625,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
       檔案權限 600，已存在就拒絕、不覆寫。畫面只印路徑與 kid。檔案內容是 ES256 私鑰，不貼進對話、票、commit；
       搬使用者（§5.1）與日後備份名單都要用它，切換後保留在只有自己讀得到的地方。
     - **設 GoTrue App 的環境變數**（`hosted-apps.md` §4：六欄一起送；機密的 `env_sensitive` 不給 `false`）。
-      切換前就設好，可以省停機時間；App 還沒部署過時能不能設，沒有實測，不行的話在 §5.1 第 2 步設：
+      切換前就設好，可以省停機時間：還沒部署過的 App 也能存設定，`PUT` 回 `pending_first_deploy`，等第一次部署時生效（`hosted-apps.md` §4）：
 
       | 變數 | 值 | 機密 |
       |---|---|---|
@@ -630,6 +645,10 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
       - 關閉註冊時，用名單外的 email 申請驗證碼回 422（`otp_disabled`），名單內的回 200：別人可以用這個差別試出某個 email 是不是 App 的使用者。
         第一版接受這個風險；App 的名單本身不能外流的，先問平台。
       - 平台的匯出（`aigo db export`）只含 `public`，不含 `auth`：使用者名單不在平台的備份裡，租戶要自己用 GoTrue 的 admin API 備份（§8）。
+    - **密碼登入沒有擋連續嘗試**：範本沒設 `GOTRUE_RATE_LIMIT_HEADER`，GoTrue 不知道請求來自哪個用戶端，本機對同一個帳號連錯 60 次密碼都回 400，
+      沒有一次 429（2026-12-14 本機實測）。加上前一點可以先試出名單上的 email，登入的安全就只剩密碼強度。
+      平台入口有沒有自己的限流、有沒有一個用戶端偽造不了的來源 IP 標頭可以設給 `GOTRUE_RATE_LIMIT_HEADER`，都沒有查證。
+      UAT 演練可以先做；**正式環境切換前要先問平台**：「GoTrue 範本的密碼登入要怎麼限流（有沒有可信的來源 IP 標頭）」，依答覆設定後再切。
     - **本機演練範本**（選做，要 docker）：`bash resources/hosted-gotrue/verify-local.sh` 會用 PostgreSQL 17 模擬專屬資料庫，
       驗空庫、已匯入 `public`、重跑三種情況，結尾印 `PASS`。
 
@@ -866,7 +885,7 @@ App 名稱：
 所以切換需要的程式改動（§2 第 5 項的變數備援、§2 第 10 項的 Data API 改寫、§5 第 8 步選在 App 開機時授權的程式）都要在第 3 步**之前**部署上線，
 並確認它在 Supabase 上照常運作。停止後才發現要改程式，只能先啟動舊版再部署，中間網站會開得起來但讀不到資料。
 
-1. **通知使用者，停掉 App 以外的寫入來源**（§2 第 6 項）。暫停自動部署。
+1. **通知使用者，停掉 App 以外的寫入來源**（§2 第 6 項）。暫停自動部署。改用 GoTrue 的（§2 第 12 項），通知裡說明切換後要重新登入一次、密碼不變。
 2. **記下回退用的值**：把現在的資料庫連線變數的值存到本機檔案（權限 600），另存一份環境變數的名稱清單。
    機密變數在 Dashboard 是遮罩的，要用環境變數頁的顯示功能或 `POST /api/v1/hosted-apps/{id}/runtime-settings/reveal`
    取值；值只寫進檔案，不要印在對話或終端機輸出裡。
@@ -1003,30 +1022,34 @@ App 名稱：
 1. **匯出 Supabase 的使用者**（App 已停止，名單不會再變）。照 §3 第 1 項的連線方式，排除已刪除與停權中的使用者：
 
    ```bash
-   docker run --rm --env-file "$HOME/db-cutover/.supa.env" -v "$HOME/db-cutover:/work" postgres:17 psql -X -v ON_ERROR_STOP=1 -c "\copy (SELECT id, email, encrypted_password, email_confirmed_at, raw_user_meta_data FROM auth.users WHERE deleted_at IS NULL AND (banned_until IS NULL OR banned_until <= now())) TO '/work/users.csv' WITH (FORMAT csv, HEADER)"
+   docker run --rm --user "$(id -u):$(id -g)" --env-file "$HOME/db-cutover/.supa.env" -v "$HOME/db-cutover:/work" postgres:17 psql -X -v ON_ERROR_STOP=1 -c "\copy (SELECT id, email, encrypted_password, email_confirmed_at, raw_user_meta_data FROM auth.users WHERE deleted_at IS NULL AND (banned_until IS NULL OR banned_until <= now())) TO '/work/users.csv' WITH (FORMAT csv, HEADER)"
    chmod 600 "$HOME/db-cutover/users.csv"
    ```
 
-   檔案裡有 email 與密碼雜湊，不貼進對話，不 commit。記下列數（`wc -l` 減 1 行標題）。
+   `--user` 讓檔案屬於你自己，不然在 Linux 上會屬於 root，`chmod` 改不了。檔案裡有 email 與密碼雜湊，不貼進對話，不 commit。
+   記下列數（`wc -l` 減 1 行標題）。
 2. **綁定 GoTrue App 到專屬資料庫**：同 §5 第 11 步，`url_shape` 一定是 `libpq`（Dashboard 也選 libpq）。
-   GoTrue App 還沒部署過時能不能綁定，沒有實測；被拒的話先停下來問平台，不要先部署。
    環境變數還沒設的，現在設（§2 第 12 項的表）。
+   GoTrue App 還沒部署過時能不能綁定，沒有實測。被拒時不要先部署（沒有 `DIRECT_URL` 一定失敗），也不要讓停機一直延長：
+   照 §7「用 GoTrue 的」那一列回退，把錯誤訊息交給平台，等答覆再排下一次切換。
 3. **部署範本**：把範本的兩個檔案複製到一個新目錄，在那個目錄部署（`hosted-apps.md` §3.3）：
 
    ```bash
    mkdir -p "$HOME/db-cutover/gotrue-app"
    cp resources/hosted-gotrue/Dockerfile resources/hosted-gotrue/start.sh "$HOME/db-cutover/gotrue-app/"
-   cd "$HOME/db-cutover/gotrue-app" && aigo hosted deploy --app <GoTrue App 的 id>
+   cd "$HOME/db-cutover/gotrue-app" && aigo hosted deploy --profile gotrue --app <GoTrue App 的 id> --yes
    ```
 
-   第一行在 skill 目錄跑。等部署狀態 `active`。啟動腳本每一步都寫一行 `[aigo-gotrue]` 開頭的日誌（`hosted-apps.md` §8），
+   `cp` 那一行在 skill 目錄跑。`--yes` 跳過部署前的確認問題（在 Claude Code 對話框用 `!` 執行時答不了）。等部署狀態 `active`。啟動腳本每一步都寫一行 `[aigo-gotrue]` 開頭的日誌（`hosted-apps.md` §8），
    最後一行是 `step 5: start GoTrue on port 8080`。失敗時有一行 `[aigo-gotrue] FAIL:`，GoTrue 不會啟動，部署也不會 `active`。
    缺了必要的環境變數時，GoTrue 的 migration 失敗，FAIL 寫的卻是 `step 3: cannot read auth.schema_migrations`（第一次部署）或
    `step 2: migrate failed for a reason other than 20240612123726`（之後），真正的原因（例如 `required key API_EXTERNAL_URL missing value`）在它前面幾行。
+   - 失敗時：照原因改好環境變數，在同一個目錄再跑一次 `aigo hosted deploy --profile gotrue --yes`。
+   - 第二次還失敗，或部署一直排隊不開始（spec §8：失敗的部署可能卡住這個 App 之後的部署）：不要反覆重試，照 §7「用 GoTrue 的」那一列回退，把日誌交給平台。
 4. **確認範本啟動完成**：
    - `curl -fsS https://<GoTrue 網址>/health` 回 200。
-   - `aigo db query --profile db "SELECT count(*) FROM auth.schema_migrations"` 是 75（範本固定的 GoTrue v2.197.0）。
-   - `aigo db query --profile db "SELECT has_schema_privilege('tenant_app', 'auth', 'USAGE')"` 回 false：你的 App 用的 `tenant_app` 讀不到名單與密碼雜湊。
+   - `aigo db query "SELECT count(*) FROM auth.schema_migrations"` 是 75（範本固定的 GoTrue v2.197.0）。
+   - `aigo db query "SELECT has_schema_privilege('tenant_app', 'auth', 'USAGE')"` 回 false：你的 App 用的 `tenant_app` 讀不到名單與密碼雜湊。
 5. **搬使用者**（在 skill 目錄跑）：
 
    ```bash
@@ -1038,7 +1061,8 @@ App 名稱：
      有 `raw_user_meta_data` 的帶成 `user_metadata`；`email_confirmed_at` 是空的建成未驗證 email。不直接寫 `auth.users`。
    - 最後一行是「建立 N、跳過 N、失敗 N」。GoTrue 上已經有同一個 email 的算跳過，所以中斷後可以直接重跑。
      不印 email、雜湊與 token；失敗的另印第幾筆、HTTP 狀態與 GoTrue 的錯誤代碼。
-   - 結束碼 0：全部成功。1：有失敗或連不上 GoTrue。2：參數或檔案錯誤（例如金鑰檔權限不是 600、網址不是 https）。
+   - 結束碼 0：全部成功。1：有失敗或連不上 GoTrue。2：參數或檔案錯誤（例如金鑰檔權限不是 600、網址不是 https），
+     或列出 GoTrue 既有使用者時被拒（例如金鑰和 GoTrue 的 `GOTRUE_JWT_KEYS` 不是同一把，回 401／403）。
    - 建立加跳過要等於第 1 步的列數。有失敗的，照錯誤代碼處理後重跑；處理不了的停下來，照 §7 決定要不要回退。
 6. **改 App 的驗證來源**（App 仍停止）：在 App 的環境變數把 `AUTH_JWKS_URL` 改成 `https://<GoTrue 網址>/.well-known/jwks.json`，
    前端用的登入服務網址改成 GoTrue App 的網址（§2 第 12 項「用 GoTrue 的事前準備」）。然後回到 §5 第 12 步啟動 App。
@@ -1086,6 +1110,7 @@ App 名稱：
   - [ ] `aigo db query "SELECT count(*) FROM auth.users"` 等於 §5.1 第 1 步匯出的列數減掉失敗的筆數。
   - [ ] 請一位搬過去的使用者用原本的 email 與密碼登入：成功；登入後只看到自己的資料；新增的資料，擁有者欄位是他在 Supabase 的原 id。
         錯的密碼被拒；沒登入時讀不到要登入才能看的資料。
+  - [ ] 正式環境：密碼登入的限流照平台答覆設好（§2 第 12 項「密碼登入沒有擋連續嘗試」）；同一個帳號連錯多次密碼後會被擋。
   - [ ] 關閉註冊的（`GOTRUE_DISABLE_SIGNUP=true`）：用新的 email 註冊（`POST https://<GoTrue 網址>/signup`，body `{"email","password"}`）回 422 `signup_disabled`。
   - [ ] 有設 SMTP 的：用一位使用者的 email 申請驗證碼或 magic link，收得到信、登得進去（UAT 沒有 SMTP，沒有在 UAT 測過）。
   - [ ] 連線數：`pg_stat_activity` 裡 `tenant_owner` 的連線數，加上 GoTrue 可能再開的（最多 6 條），沒有超過 10。
@@ -1141,6 +1166,7 @@ App 名稱：
   PY
   ```
 
+  印出的人數要等於 `aigo db query "SELECT count(*) FROM auth.users"`；不同就是有人沒備份到，停下來問平台。
   admin API 回的使用者資料沒有密碼雜湊（2026-12-14 本機實測）：用這份備份重建的使用者要重設密碼。
   要連雜湊一起備份的，本文沒有做法，先問平台。
 - Supabase 專案保留一段觀察期（建議至少一週）再關。關之前把還在讀它的監看工具切走。
