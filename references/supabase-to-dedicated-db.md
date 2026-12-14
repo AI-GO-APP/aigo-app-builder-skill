@@ -286,8 +286,10 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
    函式沒有這個限制：帶參數名、`OUT` 參數的函式，連同授權與註解都可以匯入（平台 v1.31.0 起）。
 
    ```sql
-   SELECT p.oid::regprocedure AS routine, p.pronargs > 0 AS has_args,
-          p.proacl IS NOT NULL AS has_grants,
+   SELECT p.oid::regprocedure AS routine,
+          p.pronargs > 0 AND (p.proargmodes IS NULL OR 'i' = ANY (p.proargmodes)) AS has_in_args,
+          p.proacl IS NOT NULL AND NOT (p.proacl @> acldefault('f', p.proowner)
+                                        AND p.proacl <@ acldefault('f', p.proowner)) AS has_grants,
           obj_description(p.oid, 'pg_proc') IS NOT NULL AS has_comment
    FROM pg_proc p
    WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'p'
@@ -296,7 +298,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 
    - 0 列：不用處理。
    - `has_grants` 是 true 的，匯出要加 `--no-privileges`。
-   - `has_args` 與 `has_comment` 都是 true 的，匯出要加 `--no-comments`。
+   - `has_in_args` 與 `has_comment` 都是 true 的，匯出要加 `--no-comments`。
    - `--no-privileges` 的後果：Supabase 三個角色的授權不會帶進來（§3 第 1 項），`tenant_app` 的授權照樣由 §5 第 8 步補；
      函式回到 PostgreSQL 預設，`PUBLIC` 可以執行，選關掉 RLS 的照 §5 第 8 步撤掉。
      `--no-comments` 會丟掉所有註解，包括表與欄位的註解；App 讀註解的話要另外處理。
@@ -354,13 +356,15 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 
       切換時，§5 第 10 步把 `SUPABASE_DB_URL`、`SUPABASE_URL` 和金鑰變數一起刪掉。
 
-11. **名稱開頭或結尾是空白、或帶看不見字元的物件，以及名稱帶括號、逗號、雙引號的函式**：平台匯入前會先讀封存檔的目錄。
+11. **名稱開頭或結尾是空白、帶 `\` 或看不見字元的物件，以及名稱帶括號、逗號、雙引號的函式**：平台匯入前會先讀封存檔的目錄。
     有下面任一種，整筆匯入就回 `toc_unparseable`：
     - 名稱開頭或結尾是半形空白。
     - 名稱有 `\`，或有看不見的控制、格式字元（例如零寬空白）。
     - 函式、程序的名稱有 `(`、`)`、`,`、`"`。
 
-    其他名稱都可以匯入，包括中間有空白、標點、全形符號、以數字或 `$` 開頭、中文的名稱。
+    下面的查詢沒有涵蓋的少見情況：有註解的欄位名稱帶 `\` 或看不見的字元、有授權的函式參數名稱帶 `\`。
+    匯入仍回 `toc_unparseable` 時，把本項查詢的結果一起給平台看。
+    其他名稱可以匯入，包括中間有空白、標點、全形符號、以數字或 `$` 開頭、中文的名稱。
     policy、trigger、約束、rule 的註解也可以匯入。Supabase Dashboard 的 policy 範本名稱（例如 `Enable read access for all users`）不用處理。
     依據是平台 v1.31.0 的匯入檢查，2026-12-14 對 PostgreSQL 17 的實際 `pg_dump` 跑過。
 
@@ -386,7 +390,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     )
     SELECT kind, obj, name FROM names
     WHERE name <> btrim(name, ' ')
-       OR name ~ '[\x01-\x1f\x5c\x7f-\x9f\xad؀-؅؜۝܏࢐-࢑࣢᠎​-‏ -‮⁠-⁤⁦-⁯﻿￹-￻\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]'
+       OR name ~ '[\x01-\x1f\x5c\x7f-\x9f\xad\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]'
        OR (kind = 'function' AND name ~ '[(),"]')
     ORDER BY 1, 2, 3;
     ```
@@ -395,6 +399,7 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
     - 種類是 `policy`、`trigger`、`constraint`、`index`、`statistics`、`rule`：§3 第 1 項清理時在本機副本改名，不動 Supabase。
       新名稱是去掉開頭與結尾的空白，再把 `\` 和看不見的字元換成 `_`。先在 App 程式裡搜尋每個舊名稱（例如用約束名稱判斷是哪種錯誤），
       有用到的，程式要同時認得新舊名稱，在切換前部署。
+      寫在 `CREATE TABLE` 裡的 CHECK 約束也可能列出來，它不影響匯入，跟著改名也沒關係。
     - 種類是 `relation`（表、view、sequence）、`function`、`type` 或 `serial column`：App 用名稱找這些物件，
       改名就要連程式一起改，本文沒有實測這條路。不要切換，先問平台怎麼處理。
 
@@ -721,9 +726,9 @@ App 名稱：
      UNION ALL SELECT format('ALTER RULE %I ON %s RENAME TO ', rulename, ev_class::regclass), rulename::text
        FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE c.relnamespace = 'public'::regnamespace AND rulename <> '_RETURN'
    )
-   SELECT stmt || quote_ident(regexp_replace(btrim(name, ' '), '[\x01-\x1f\x5c\x7f-\x9f\xad؀-؅؜۝܏࢐-࢑࣢᠎​-‏ -‮⁠-⁤⁦-⁯﻿￹-￻\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]', '_', 'g')) || ';'
+   SELECT stmt || quote_ident(coalesce(nullif(regexp_replace(btrim(name, ' '), '[\x01-\x1f\x5c\x7f-\x9f\xad\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]', '_', 'g'), ''), '_')) || ';'
    FROM n
-   WHERE name <> btrim(name, ' ') OR name ~ '[\x01-\x1f\x5c\x7f-\x9f\xad؀-؅؜۝܏࢐-࢑࣢᠎​-‏ -‮⁠-⁤⁦-⁯﻿￹-￻\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]'
+   WHERE name <> btrim(name, ' ') OR name ~ '[\x01-\x1f\x5c\x7f-\x9f\xad\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]'
    ORDER BY 1;
    ```
 
@@ -864,7 +869,7 @@ App 名稱：
 
    - 不加 `--yes` 時 CLI 會問「確定匯入？[y/N]」。在 Claude Code 對話框用 `!` 執行的指令答不了這個問題，CLI 會當成取消，什麼都沒匯入。
      agent 請使用者執行時，給加了 `--yes` 的那一行。
-   - 回 `toc_unparseable`：多半是 §2 第 9 項的程序，或第 11 項名稱開頭或結尾是空白、帶看不見字元的物件。整筆回滾、庫仍是空的；照該項處理後重新匯出再匯入，App 繼續維持停止。
+   - 回 `toc_unparseable`：多半是 §2 第 9 項的程序，或第 11 項名稱開頭或結尾是空白、帶 `\` 或看不見字元的物件。整筆回滾、庫仍是空的；照該項處理後重新匯出再匯入，App 繼續維持停止。
    - 記下 operation id。用 `aigo db status --operation <id>` 看進度，等到 `succeeded`。
    - 失敗：整筆回滾，庫仍是空的。讀失敗原因，修正後可重跑；決定不做就直接跳到「回退」。
    - 回 `outcome_unknown`：平台不知道匯入有沒有寫進去（例如平台元件剛好在更新，建立匯入工作時連線中斷）。
