@@ -282,27 +282,21 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
    ```
 
    有任何一列的 `attoptions` 含 `pg_attver=`，封存檔就要先清理才能用（§3 第 1 項）。其他欄位選項（例如 `n_distinct`）不用處理。
-9. **帶參數名或 `OUT` 參數的函式、程序**：
+9. **程序（`PROCEDURE`）**：平台不接受程序的授權，也不接受有參數的程序的註解，會以 `toc_unparseable` 拒絕整筆匯入。
+   函式沒有這個限制：帶參數名、`OUT` 參數的函式，連同授權與註解都可以匯入（平台 v1.31.0 起）。
 
    ```sql
-   SELECT p.oid::regprocedure AS routine, p.prokind,
+   SELECT p.oid::regprocedure AS routine, p.pronargs > 0 AS has_args,
           p.proacl IS NOT NULL AS has_grants,
           obj_description(p.oid, 'pg_proc') IS NOT NULL AS has_comment
    FROM pg_proc p
-   WHERE p.pronamespace = 'public'::regnamespace
-     AND (p.prokind = 'p'
-          OR EXISTS (SELECT 1 FROM unnest(p.proargmodes) AS m WHERE m IN ('o', 'b', 'v'))
-          OR EXISTS (SELECT 1 FROM unnest(p.proargnames) WITH ORDINALITY AS a(n, i)
-                     WHERE n <> '' AND coalesce(p.proargmodes[i], 'i') <> 't'))
+   WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'p'
    ORDER BY 1;
    ```
 
    - 0 列：不用處理。
-   - `prokind` 是 `p`（程序）：平台不接受程序的授權，也不接受有參數的程序的註解，會以 `toc_unparseable` 拒絕整筆匯入。
-     `has_grants` 是 true 的，匯出要加 `--no-privileges`；有參數、`has_comment` 又是 true 的，要加 `--no-comments`。
-   - 其他（函式）：平台在 2026-12-10 修正了「函式帶參數名或 `OUT` 參數、又有授權或註解，匯入就回 `toc_unparseable`」的問題。
-     Supabase 預設會替每個函式授權，所以這類函式幾乎都會中。正式環境還沒確認上線這個修正前，照程序的做法加參數。
-     要確認時問平台：「專屬資料庫匯入是否已接受函式授權裡的參數名」。
+   - `has_grants` 是 true 的，匯出要加 `--no-privileges`。
+   - `has_args` 與 `has_comment` 都是 true 的，匯出要加 `--no-comments`。
    - `--no-privileges` 的後果：Supabase 三個角色的授權不會帶進來（§3 第 1 項），`tenant_app` 的授權照樣由 §5 第 8 步補；
      函式回到 PostgreSQL 預設，`PUBLIC` 可以執行，選關掉 RLS 的照 §5 第 8 步撤掉。
      `--no-comments` 會丟掉所有註解，包括表與欄位的註解；App 讀註解的話要另外處理。
@@ -360,21 +354,15 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
 
       切換時，§5 第 10 步把 `SUPABASE_DB_URL`、`SUPABASE_URL` 和金鑰變數一起刪掉。
 
-11. **名稱帶空白、標點或以數字開頭的物件，以及 policy 這類物件的註解**：平台匯入前會先讀封存檔的目錄，目錄裡的名稱不加引號。
+11. **名稱開頭或結尾是空白、或帶看不見字元的物件，以及名稱帶括號、逗號、雙引號的函式**：平台匯入前會先讀封存檔的目錄。
     有下面任一種，整筆匯入就回 `toc_unparseable`：
-    - 空白或標點，`_` 除外；`$` 只能不在開頭。全形標點和符號（例如 `（`、`★`）也算。
-    - 以數字開頭。
-    - 函式名稱有英文字母、數字、`_`、`$` 以外的字，包括中文和 `é`。
-    - policy、trigger、約束、rule 有註解（`COMMENT ON`），不管名稱是什麼。表、欄位、函式的註解沒有問題。
+    - 名稱開頭或結尾是半形空白。
+    - 名稱有 `\`，或有看不見的控制、格式字元（例如零寬空白）。
+    - 函式、程序的名稱有 `(`、`)`、`,`、`"`。
 
-    Supabase Dashboard 的 policy 範本就會產生這種名稱，例如 `Enable read access for all users`。
-    英文大小寫混用沒有問題；函式以外的物件用中文名稱也沒有問題。
-
-    平台分兩段修正，2026-12-11 兩段都還沒上線。正式環境上線了沒，問平台這兩句：
-    - 第一段：「專屬資料庫匯入是否已接受名稱帶空白或標點的 policy、trigger、約束、rule，以及它們的註解」。
-    - 第二段：「專屬資料庫匯入是否已接受名稱帶空白、標點、以數字或 `$` 開頭的表、view、sequence（含 serial 欄位的）、索引、statistics、函式、型別，以及名稱有非英文字的函式」。
-
-    沒上線的那段照下面做。兩段都上線後，種類結尾是 `!` 的列仍要處理；其他列要不要處理，問第二段時一併確認。
+    其他名稱都可以匯入，包括中間有空白、標點、全形符號、以數字或 `$` 開頭、中文的名稱。
+    policy、trigger、約束、rule 的註解也可以匯入。Supabase Dashboard 的 policy 範本名稱（例如 `Enable read access for all users`）不用處理。
+    依據是平台 v1.31.0 的匯入檢查，2026-12-14 對 PostgreSQL 17 的實際 `pg_dump` 跑過。
 
     先把下面的查詢存成 `$HOME/db-cutover/odd-names.sql`（§3 第 1 項還要用），對 Supabase 跑一次：
 
@@ -395,40 +383,20 @@ agent 不要列一張「請提供」的清單就停下來等：開始前先跟�
         WHERE c.relnamespace = 'public'::regnamespace AND EXISTS (SELECT 1 FROM pg_depend s
           WHERE s.refobjid = a.attrelid AND s.refobjsubid = a.attnum AND s.classid = 'pg_class'::regclass AND s.deptype = 'a'
             AND EXISTS (SELECT 1 FROM pg_class q WHERE q.oid = s.objid AND q.relkind = 'S'))
-    ), flagged AS (
-      SELECT kind, obj, name,
-             name <> btrim(name, ' ') OR name ~ '[\x01-\x1f\x5c\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0001-\U000e007f]' AS always,
-             name ~ '^[0-9$]' OR name ~ '[\x01-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0001-\U000e007f]' AS bad,
-             name ~ '[^\x01-\x7f]' AS non_ascii
-      FROM names
     )
-    SELECT CASE WHEN always THEN kind || '!' WHEN bad OR kind = 'function' THEN kind ELSE kind || '?' END, obj, name
-    FROM flagged WHERE bad OR non_ascii
-    UNION ALL
-    SELECT 'comment', pg_describe_object(d.classoid, d.objoid, d.objsubid), ''
-    FROM pg_description d
-    WHERE (d.classoid = 'pg_constraint'::regclass AND EXISTS (SELECT 1 FROM pg_constraint k WHERE k.oid = d.objoid AND k.connamespace = 'public'::regnamespace))
-       OR (d.classoid = 'pg_policy'::regclass AND EXISTS (SELECT 1 FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE p.oid = d.objoid AND c.relnamespace = 'public'::regnamespace))
-       OR (d.classoid = 'pg_trigger'::regclass AND EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE t.oid = d.objoid AND c.relnamespace = 'public'::regnamespace))
-       OR (d.classoid = 'pg_rewrite'::regclass AND EXISTS (SELECT 1 FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE r.oid = d.objoid AND c.relnamespace = 'public'::regnamespace))
+    SELECT kind, obj, name FROM names
+    WHERE name <> btrim(name, ' ')
+       OR name ~ '[\x01-\x1f\x5c\x7f-\x9f\xad؀-؅؜۝܏࢐-࢑࣢᠎​-‏ -‮⁠-⁤⁦-⁯﻿￹-￻\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]'
+       OR (kind = 'function' AND name ~ '[(),"]')
     ORDER BY 1, 2, 3;
     ```
 
     - 0 列：不用處理。
-    - 種類結尾是 `!` 的（例如 `policy!`）：名稱開頭或結尾是空白，或有 `\`、看不見的控制字元。兩段都上線後仍會被拒，不看上面兩段，照下面依種類處理。
-    - 只有第一段上線：種類是 `policy`、`trigger`、`constraint`、`rule`、`comment` 的列不用處理，結尾是 `?` 的也一樣。
-      結尾是 `!` 的除外。其他種類照下面做。
-    - 種類結尾是 `?` 的（例如 `policy?`）：名稱有中文這類非英文的字，查詢分不出是字還是全形符號，要自己看。
-      都是字（例如 `讀取自己的`）就不用處理；有全形標點或符號的，照下面兩點依種類處理，但 §3 的改名 SQL 不會改它，要自己改名。
     - 種類是 `policy`、`trigger`、`constraint`、`index`、`statistics`、`rule`：§3 第 1 項清理時在本機副本改名，不動 Supabase。
-      新名稱是把半形空白、標點和 `!` 那幾種字換成 `_`，開頭是數字或 `$` 的前面加 `x_`。先在 App 程式裡搜尋每個舊名稱（例如用約束名稱判斷是哪種錯誤），
+      新名稱是去掉開頭與結尾的空白，再把 `\` 和看不見的字元換成 `_`。先在 App 程式裡搜尋每個舊名稱（例如用約束名稱判斷是哪種錯誤），
       有用到的，程式要同時認得新舊名稱，在切換前部署。
-      寫在 `CREATE TABLE` 裡的 CHECK 約束也會列出來，它其實不影響匯入，跟著改名也沒關係。
-    - 種類是 `comment`：§3 第 1 項清理時在本機副本刪掉這幾條註解，改名的 SQL 會一起做，不動 Supabase。
-      App 讀這些註解的話要另外處理（少見）。
-    - 種類是 `relation`（表、view、sequence）、`function`、`type` 或 `serial column`（結尾是 `?` 且有符號的、結尾是 `!` 的也算）：
-      App 用名稱找這些物件，改名就要連程式一起改，本文沒有實測這條路。停下來問平台第二段那句話，第二段上線前不要切換。
-      結尾是 `!` 的，第二段上線後也會被拒，不要切換，問平台怎麼處理。
+    - 種類是 `relation`（表、view、sequence）、`function`、`type` 或 `serial column`：App 用名稱找這些物件，
+      改名就要連程式一起改，本文沒有實測這條路。不要切換，先問平台怎麼處理。
 
 12. **Supabase Auth**（`auth.users` 有資料、程式用 `.auth`、SQL 用 `auth.uid()`）：先分清楚使用者是誰。
     - **使用者都能成為租戶成員**（員工、經銷商、合作夥伴；`member-admin.md` §7）：改用 AI GO 登入，App 設成 internal。切換後不再用 Supabase Auth。
@@ -731,8 +699,8 @@ App 名稱：
 
    **例外**：§2 第 9 項要求加 `--no-privileges` 或 `--no-comments` 的，試跑與正式匯出都加在 `pg_dump` 後面（例如 `pg_dump -Fc -n public --no-privileges ...`）。
 
-   **§2 第 8 項查到 `pg_attver`、第 11 項要改名或刪註解、第 12 項要換使用者 id 的，要先清理**：在本機 PostgreSQL 17 還原一次、拿掉 `pg_attver`、改名、刪註解、換使用者 id，再重新匯出。不碰 Supabase。
-   要改名或刪註解的（§2 第 11 項第一段沒上線時，只查到 `comment` 也算），先把下面的查詢存成 `$HOME/db-cutover/rename-gen.sql`，它會產生刪註解與改名的 SQL：
+   **§2 第 8 項查到 `pg_attver`、第 11 項要改名、第 12 項要換使用者 id 的，要先清理**：在本機 PostgreSQL 17 還原一次、拿掉 `pg_attver`、改名、換使用者 id，再重新匯出。不碰 Supabase。
+   要改名的，先把下面的查詢存成 `$HOME/db-cutover/rename-gen.sql`，它會產生改名的 SQL：
 
    ```sql
    WITH n AS (
@@ -752,31 +720,11 @@ App 名稱：
        FROM pg_statistic_ext WHERE stxnamespace = 'public'::regnamespace
      UNION ALL SELECT format('ALTER RULE %I ON %s RENAME TO ', rulename, ev_class::regclass), rulename::text
        FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE c.relnamespace = 'public'::regnamespace AND rulename <> '_RETURN'
-   ), comments AS (
-     SELECT CASE d.classoid
-              WHEN 'pg_constraint'::regclass THEN (SELECT CASE WHEN k.conrelid <> 0
-                    THEN format('COMMENT ON CONSTRAINT %I ON %s IS NULL;', k.conname, k.conrelid::regclass)
-                    ELSE format('COMMENT ON CONSTRAINT %I ON DOMAIN %s IS NULL;', k.conname, k.contypid::regtype) END
-                  FROM pg_constraint k WHERE k.oid = d.objoid AND k.connamespace = 'public'::regnamespace)
-              WHEN 'pg_policy'::regclass THEN (SELECT format('COMMENT ON POLICY %I ON %s IS NULL;', p.polname, p.polrelid::regclass)
-                  FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE p.oid = d.objoid AND c.relnamespace = 'public'::regnamespace)
-              WHEN 'pg_trigger'::regclass THEN (SELECT format('COMMENT ON TRIGGER %I ON %s IS NULL;', t.tgname, t.tgrelid::regclass)
-                  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE t.oid = d.objoid AND c.relnamespace = 'public'::regnamespace)
-              WHEN 'pg_rewrite'::regclass THEN (SELECT format('COMMENT ON RULE %I ON %s IS NULL;', r.rulename, r.ev_class::regclass)
-                  FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE r.oid = d.objoid AND c.relnamespace = 'public'::regnamespace)
-            END AS stmt
-     FROM pg_description d
-     WHERE d.classoid IN ('pg_constraint'::regclass, 'pg_policy'::regclass, 'pg_trigger'::regclass, 'pg_rewrite'::regclass)
    )
-   SELECT stmt FROM (
-     SELECT 1 AS step, stmt FROM comments WHERE stmt IS NOT NULL
-     UNION ALL
-     SELECT 2, stmt || quote_ident(regexp_replace(CASE WHEN name ~ '^[0-9$]' THEN 'x_' || name ELSE name END,
-                                                  '[\x01-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0001-\U000e007f]', '_', 'g')) || ';'
-     FROM n
-     WHERE name ~ '^[0-9$]' OR name ~ '[\x01-\x23\x25-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0001-\U000e007f]'
-   ) s
-   ORDER BY step, stmt;
+   SELECT stmt || quote_ident(regexp_replace(btrim(name, ' '), '[\x01-\x1f\x5c\x7f-\x9f\xad؀-؅؜۝܏࢐-࢑࣢᠎​-‏ -‮⁠-⁤⁦-⁯﻿￹-￻\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]', '_', 'g')) || ';'
+   FROM n
+   WHERE name <> btrim(name, ' ') OR name ~ '[\x01-\x1f\x5c\x7f-\x9f\xad؀-؅؜۝܏࢐-࢑࣢᠎​-‏ -‮⁠-⁤⁦-⁯﻿￹-￻\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]'
+   ORDER BY 1;
    ```
 
    `CREATE EXTENSION` 那行換成 §2 第 2 項查到 `public` 用到的 extension（名稱有 `-` 的加雙引號，寫在 `-c "..."` 裡是 `\"uuid-ossp\"`）：
@@ -798,16 +746,12 @@ App 名稱：
    - 第 4 行必須印出 0。報錯、沒印數字或不是 0，都不要往下做：不是 0 表示還有沒拿掉的 `pg_attver` 寫法。
      它只改 `ALTER TABLE ... ALTER COLUMN ... SET (...)` 這種行，表資料不會動；同一個欄位的其他選項（例如 `n_distinct`）會保留。
    - 第 6 行讓重新匯出的檔案不帶「撤掉所有角色對 `public` 的使用權」這一筆；少了它，平台匯入後 `public` 只剩明確授權的角色能用。
-   - 第 7、8 行只在 §2 第 11 項要改名或刪註解時跑。第 7 行印出每一筆刪註解與改名，`RENAME TO` 後面是新名稱。
+   - 第 7、8 行只在 §2 第 11 項要改名時跑。第 7 行印出每一筆改名，`RENAME TO` 後面是新名稱。
    - §2 第 12 項要換使用者 id 的，在第 6 行之後、第 7 行之前跑，最後的查詢每一列都要是 0：
      `docker exec dump-clean psql -U postgres -d clean -X -v ON_ERROR_STOP=1 -1 -f /work/uid-map.sql`
-   - 有全形符號、要自己改名的（§2 第 11 項種類結尾是 `?` 的），在第 7 行之後、第 8 行之前跑，例如：
-     `docker exec dump-clean psql -U postgres -d clean -v ON_ERROR_STOP=1 -c 'ALTER POLICY "全形（讀）" ON public.notes RENAME TO 全形_讀;'`
-   - 第 8 行只能剩種類結尾是 `?`、而且名稱都是字的列。有其他列表示還有名稱沒改到，不要往下做。
-     §2 第 11 項兩段都上線後，平台確認不用處理的列也可以留著。
-     §2 第 11 項第一段已上線的，`policy?`、`trigger?`、`constraint?`、`rule?` 的列有全形符號也可以留著。
-   - 第 7 行報 `already exists`：兩個舊名稱改完撞名（例如 `own notes` 和 `own-notes`）。刪掉容器從頭再跑，
-     跑第 7 行之前先自己把其中一個改成別的名稱（例如 `ALTER POLICY "own-notes" ON public.notes RENAME TO own_notes_2;`）。
+   - 第 8 行必須沒有輸出。有輸出表示還有名稱沒改到，或有 §2 第 11 項要先問平台的種類，不要往下做。
+   - 第 7 行報 `already exists`：兩個舊名稱改完撞名（例如 `own notes` 和 `own notes `）。刪掉容器從頭再跑，
+     跑第 7 行之前先自己把其中一個改成別的名稱（例如 `ALTER POLICY "own notes " ON public.notes RENAME TO own_notes_2;`）。
    - 第 5 行報 `role "<名稱>" does not exist`：封存檔裡的授權用到其他 Supabase 角色。在第 2 行補一個 `CREATE ROLE <名稱> NOLOGIN;`，刪掉容器從頭再跑。
    - 之後的檢查、還原演練與匯入都用清理後的檔案。正式匯出時同樣要做一次（§5 第 5 步），所以清理的時間要算進停機時間（第 4 項）。
    - 容器裡是真實資料，做完一定要 `docker rm -f`。
@@ -920,7 +864,7 @@ App 名稱：
 
    - 不加 `--yes` 時 CLI 會問「確定匯入？[y/N]」。在 Claude Code 對話框用 `!` 執行的指令答不了這個問題，CLI 會當成取消，什麼都沒匯入。
      agent 請使用者執行時，給加了 `--yes` 的那一行。
-   - 回 `toc_unparseable`：多半是 §2 第 9 項的函式或程序，或第 11 項名稱帶空白、標點的物件與 policy 這類物件的註解。整筆回滾、庫仍是空的；照該項處理後重新匯出再匯入，App 繼續維持停止。
+   - 回 `toc_unparseable`：多半是 §2 第 9 項的程序，或第 11 項名稱開頭或結尾是空白、帶看不見字元的物件。整筆回滾、庫仍是空的；照該項處理後重新匯出再匯入，App 繼續維持停止。
    - 記下 operation id。用 `aigo db status --operation <id>` 看進度，等到 `succeeded`。
    - 失敗：整筆回滾，庫仍是空的。讀失敗原因，修正後可重跑；決定不做就直接跳到「回退」。
    - 回 `outcome_unknown`：平台不知道匯入有沒有寫進去（例如平台元件剛好在更新，建立匯入工作時連線中斷）。
@@ -1192,8 +1136,8 @@ App 名稱：
 - **Profile 存著 Deploy Token**：`aigo db status` 直接被拒。另開一個 Profile 登入（§1），不要登出原本那個，否則部署要重新設 token。
 - **CLI session 過期**：匯入跑到一半 session 過期不影響匯入本身；之後的指令自動續期失敗時要重新登入。
 - **欄位帶 `pg_attver`**：Supabase 匯出的檔案在標準 PostgreSQL 17 還原失敗，要先清理（§2 第 8 項、§3 第 1 項）。
-- **匯入回 `toc_unparseable`**：Supabase 的 RPC 函式帶參數名，又有 Supabase 預設的授權。修正上線前要加 `--no-privileges`（§2 第 9 項）。
-- **policy 名稱帶空白、policy 有註解也會 `toc_unparseable`**：Supabase Dashboard 的 policy 範本名稱帶空白，整筆匯入被拒。在本機副本改名、刪註解再匯出（§2 第 11 項、§3 第 1 項）。
+- **匯入回 `toc_unparseable`**：Supabase 的 RPC 函式帶參數名，又有 Supabase 預設的授權。平台 v1.31.0 起函式可以匯入；程序仍要照 §2 第 9 項處理。
+- **policy 名稱帶空白、policy 有註解也會 `toc_unparseable`**：Supabase Dashboard 的 policy 範本名稱帶空白，整筆匯入被拒。平台 v1.31.0 起可以匯入；名稱開頭或結尾是空白的仍要改名（§2 第 11 項）。
 - **匯入時答不了 y/N**：在對話框用 `!` 跑 `aigo db import`，確認問題被當成取消。加 `--yes`（§5 第 6 步）。
 - **停止後才要部署**：開機授權的程式在停機後才寫，部署被拒（`hosted_app_stopped`），只好先啟動舊版，網站顯示錯誤約 1–2 分鐘（§4 開頭）。
 - **找不到 SQL Migration**：左側選單沒有資料庫工作台的入口（§5 第 8 步）。
