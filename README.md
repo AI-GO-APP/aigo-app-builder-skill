@@ -193,6 +193,7 @@ aigo-builder/
     ├── aigo_scaffold.py              # 腳手架（VFS 下載到本地）
     ├── aigo_sync.py                  # 同步（差異比對、上傳）
     ├── aigo_limits.py                # 查詢目標平台開發限制、預檢合併後 VFS
+    ├── aigo_platform.py              # 租戶的平台世代判定（v1／v2）與本機紀錄（零相依）
     ├── aigo_compile.py               # 編譯（呼叫雲端編譯 API）
     ├── aigo_typecheck.py             # 發布前語意檢查（tsc --noEmit）：esbuild compile 不驗型別，TDZ 等錯誤只在這裡抓得到
     ├── aigo_publish.py               # 發布（發布 App、狀態檢查）
@@ -306,6 +307,7 @@ AIGO_TENANT=urfit
 | `aigo_auth.py run <alias> -- <cmd>` | 在該 app 環境下執行指令；Hosted 的 Deploy Token 從工作區 `.env` 的 `AIGO_DEPLOY_TOKEN__<ALIAS>` 匯出 |
 | `aigo_auth.py config migrate` | 把舊格式 config.json 改寫成 schema 2（讀取時本來就自動升級，這只是落檔） |
 | `aigo_auth.py logout` | 清除 Token 快取 |
+| `aigo_platform.py detect --url <租戶網址>` | 判定租戶在 AI GO v1 還是 v2（v2 時結束碼 3）；`moved --to <v2 網址>` 記錄已升級且換網址的租戶；`list`／`forget` |
 
 > 密碼請直接填進 `.env`，**不要**放在指令列（會留在 shell 歷史紀錄），
 > 也不要貼進 AI 對話框（會留在對話紀錄）。

@@ -34,6 +34,7 @@
 | `references/template-workflow.md` | 盤點模板、取回預覽碼並把效果繫結落成平台資源。 | 按需 | IDE | 資料結構 |
 | `references/troubleshooting.md` | 依症狀與錯誤碼診斷平台、設定、編譯和執行期問題。 | 按需 | 兩者 | 無 |
 | `references/uat-environment.md` | 規劃隔離的 UAT 拓撲、憑證、測試資料與退場。 | 按需 | IDE | 業務資料 |
+| `references/v2-handoff.md` | 租戶已在 AI GO v2 時停下 v1 流程並交接給 v2 技能，說明判定紀錄與兩代並存。 | 按需 | IDE | 無 |
 | `references/verification-details.md` | 用本機工具執行編譯、資料 CRUD、Action 與發布一致性驗證。 | 按需 | IDE | 業務資料 |
 
 ## 範本（IDE 入口）

@@ -32,6 +32,7 @@
 | 回傳帶 `approval_status: "pending"` | 命中租戶簽核流程，**既非成功也非失敗**。記錄已寫入但未生效，**不可重試 insert**（會重複建單）→ `custom-app-dev-guide.md` §24 |
 | Action 拋「需要簽核審批」 | `ctx.db.update/remove` 或 `ctx.erp.*` 的 pre-guard，操作**未執行**、payload 已暫存，核准後平台自動執行 → **不重試、不換路徑繞過**（§24） |
 | 寫入「成功」但預設表資料沒變 | 十之八九是簽核攔截：先看回傳有無 `approval_status` / 例外訊息，不要往 Data Reference 權限或 500 方向誤診 |
+| **腳本印出「⛔ 這個租戶已經在 AI GO v2 上」** | 不是故障：這個租戶已升級到 AI GO v2，本 skill 不適用，腳本在送出請求前就停下了。不重試、不換方式登入、不清紀錄；讀 `references/v2-handoff.md` 照交接流程做。使用者說沒有升級時照該檔 §1 重探 |
 | **登入回 401「帳號或密碼錯誤」** | 兩種成因**平台刻意讓它同形**：① 密碼錯 ② `base_url` 指到**別的租戶**——同一組帳密在其他租戶等同不存在。先確認網址是 `https://[tenant].ai-go.app`（tenant = 用戶登入時網址列第一段），**別一路往密碼方向查**。`aigo_auth.py status` 會印出實際生效的租戶空間 → `platform-behaviors.md` §6.1 |
 | 打 `https://ai-go.app/...` 沒反應／導去找工作區的頁面 | apex 已不是租戶入口，`/login` 被收斂成 workspace finder。全平台規則是 `https://[tenant].ai-go.app/*` → `platform-behaviors.md` §6.1 |
 | **`aigo login` 開的頁面輸入正確帳密仍回「帳號或密碼錯誤」** | 依序查：① `python3 scripts/aigo_cli_check.py`——CLI < 0.5.0 的瀏覽器登入打 apex，平台一律 401 且與密碼錯同形（回非零就請用戶重裝，別查密碼）② 頁面網址第一段是不是正確的租戶（0.5.0 起要 `aigo login --workspace <租戶名>`；開到 `ai-go.app` 就是沒帶）③ 都對才查該帳號是否為該工作區成員、密碼是否正確。API 呼叫端可看回應 header `X-Auth-Error-Code`（`workspace_required`＝沒帶工作區；`workspace_not_found`＝工作區名稱不存在或被保留，多半是租戶名打錯；沒這個 header＝工作區對了，是帳密或成員資格）→ `hosted-apps.md` §3.3 |
