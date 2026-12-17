@@ -45,16 +45,17 @@
 標「本人」的步驟由使用者自己做，其餘由 agent 執行。
 
 1. **告知**：哪個租戶、v2 的哪種模式（線上託管或自管）、依據是什麼，以及接下來會做哪幾步。
-2. **確認 v2 技能已安裝，而且有起手流程**：可用技能裡有 `aigo-getting-started` 才算（v2 技能庫 0.3.0 起）。
-   沒有，或只有 `aigo-cli` 這些舊的而沒有它，就安裝一次；scope 與 agent 跟本 skill 當初的裝法一致（user scope 加 `-g`）：
+2. **確認 v2 技能已安裝，而且有起手流程**：可用技能裡有 `aigo-getting-started` 才算。
+   沒有就安裝；scope 與 agent 跟本 skill 當初的裝法一致（user scope 加 `-g`）：
 
    ```bash
    npx skills add urfit-tech/aigo-v2-skills -y          # Windows 加 --copy
    ```
 
-   已經裝過舊版 v2 技能的也要重跑這一行：v2 技能的更新檢查只更新已安裝的技能，不會補裝新增的。
+   已經裝過 v2 技能、卻沒有 `aigo-getting-started` 的，是裝到比較舊的版本，更新一次：
+   `npx skills update -g --source urfit-tech/aigo-v2-skills`（專案層級把 `-g` 換成 `-p`）。
+   v2 技能庫由另一組人維護，內容與版本會變動：**安裝、更新的方式以該 repo 的 README 為準**，本檔寫的指令對不上時照 README。
    裝完確認技能目錄裡有 `aigo-getting-started/SKILL.md`。agent 要新會話才會載入新技能時，請使用者重開會話再繼續。
-   （2026-12-17 在 Windows 實際安裝過：由 agent 執行時會自動走非互動模式，裝到 8 個技能。）
 3. **確認這台機器能跑 v2 的 CLI**：
 
    | 作業系統 | 做法 |
@@ -77,8 +78,8 @@
 
 ## 4. 入門步驟的備援（v2 技能裝不起來時才用）
 
-> v2 技能庫 0.3.0（2026-12-17）起有 `aigo-getting-started`，**正常情況照它做，不要照本節**。
-> 本節是同一份內容在當天的摘要，只在裝不到 v2 技能（沒有網路、沒有 `npx`）時使用，之後不再跟著 v2 更新。
+> v2 技能庫有 `aigo-getting-started`，**正常情況照它做，不要照本節**；兩邊寫法不同時以 v2 技能為準。
+> 本節是 2026-12-17 當天實測結果的摘要，只在裝不到 v2 技能（沒有網路、沒有 `npx`）時使用，之後不再跟著 v2 更新。
 > 2026-12-17 在第一個正式環境的 v2 租戶上走過：官方安裝停在下載被拒；重新設定密碼後 CLI 可以登入，唯讀指令可用。
 
 這一節最容易卡住的是 §4.2。**先做 §4.2 再做 §4.1 也可以**：帳號沒有密碼的話，裝好 CLI 也登不進去。
@@ -141,7 +142,7 @@
   （`AIGO_BIN_DIR`＋`AIGO_V1_CLI`）。Windows 加 WSL 的機器不會撞：v1 的是 Windows 這側的 `aigo.exe`，v2 的在 WSL 裡。
 - **憑證各自獨立**。v1 在 `~/.aigo/.env` 與 `<工作區>/.aigo/token.json`，v2 在 `~/.config/aigo/credentials.json`。不要互相搬。
 - **專案目錄分開**。v2 的 `aigo dev` 預設也把本機狀態放在專案的 `.aigo/`。v2 的專案另開目錄，不要建在 v1 的工作區裡。
-- **平台問題的回報**。v2 的問題用 v2 的 `aigo-issue-report` 技能，不用本 skill 的 `report_issue.py`。
+- **平台問題的回報**。v2 的問題不要用本 skill 的 `report_issue.py`。回報方式照 v2 技能庫 README 當時的說明；沒有寫的話，把狀況整理好請使用者聯絡 AI GO 團隊。
 
 ## 6. 判定紀錄與指令
 

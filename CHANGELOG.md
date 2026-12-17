@@ -1,3 +1,19 @@
+## 1.93.3
+
+### 交接文件不再寫死 v2 技能庫的版本與做法；模式標示不再把專機說成共用雲
+
+v2 技能庫（`urfit-tech/aigo-v2-skills`）由另一組人維護。2026-12-17 當天它的主線還原了兩個版本並重寫，
+`aigo-getting-started` 這個技能還在，但更新檢查腳本與問題回報技能已經不在主線。1.93.2 的交接文件寫死了當時的細節，本版拿掉。
+
+- `references/v2-handoff.md` §3 第 2 步：不再提 v2 技能庫的版本號、技能數量與它的更新檢查；
+  已裝過舊版的改用 `npx skills update --source`，並註明安裝與更新方式以該 repo 的 README 為準。
+- §4 的前言：兩邊寫法不同時以 v2 技能為準。
+- §5：v2 平台問題的回報不再指向已不存在的 `aigo-issue-report` 技能。
+- `scripts/aigo_platform.py`：免登入探針回 `cloud_saas` 時只顯示「線上託管」。
+  平台在未登入時對託管專機也回這個值（2026-12-17 在正式環境確認：探針回 `cloud_saas`，登入後 CLI 顯示 `managed_dedicated`）。
+
+驗證（2026-12-17）：v2 技能庫主線的 README 與 `skills/` 目錄逐項核對過；`test_platform_gate` 通過。
+
 ## 1.93.2
 
 ### 交接文件改指向 v2 技能的起手流程 `aigo-getting-started`
