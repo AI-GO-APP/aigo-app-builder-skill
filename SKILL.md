@@ -278,7 +278,7 @@ Custom 過 `custom-app-dev-guide.md` §28.1（答案幾乎一律是「關」，�
 15. **完整程式碼原則**：每次更新 VFS 檔案必須提供 100% 完整內容，禁止 `// ...省略` 佔位符
 16. **不支援動態 import**：`import()` 語法不支援（lazy loading 除外，esbuild 支援 code splitting）
 17. **不支援 Node.js 原生模組**：fs, path, crypto 等無法使用
-**規則 18–37（資料、事件、權限、時間、網址、渲染、UAT、撤權、介面文字、不用 emoji、改動要檢查其他 app）速查——完整版在 `references/dev-rules.md`，**
+**規則 18–38（資料、事件、權限、時間、網址、渲染、UAT、撤權、介面文字、不用 emoji、改動要檢查其他 app、寫入後不整頁重抓）速查——完整版在 `references/dev-rules.md`，**
 **動手前逐條核；標 ★ 的違反即停，標 ⚠️ 的違反不會報錯只會算錯：**
 
 | # | 規則 | 標記 |
@@ -304,6 +304,7 @@ Custom 過 `custom-app-dev-guide.md` §28.1（答案幾乎一律是「關」，�
 | 35 | **介面文字預設從簡：不加多餘的副標與說明文字，讓介面自己說話** | 預設原則（Custom／Hosted 皆適用；用戶另有要求時照用戶） |
 | 36 | **介面預設不用 emoji：圖示用圖示元件（Custom App 用 `lucide-react`），狀態用文字加顏色** | 預設原則（Custom／Hosted 皆適用；用戶另有要求時照用戶） |
 | 37 | **改一個 app 的行為，要檢查同租戶的其他 app：共用的資料與定義不能只改一半；功能相近的 app 問一次要不要對齊** | (a) ★ 強制；⚠️ 靜默出錯；(b) 預設原則（Custom／Hosted 皆適用） |
+| 38 | **寫入一筆之後不要整頁重抓：就地更新那一筆，或只重抓會變的表；真的要整份重抓也在背景做，不切回整頁「載入中」** | 預設原則（Custom／Hosted 皆適用；用戶另有要求時照用戶） |
 
 > 完整說明、判準與實測佐證在 `references/dev-rules.md`（含目錄）；規則 18 雙軌分流、18.5 命名兩步法、23 角色沿用必讀原文。
 > 該檔的規則是編號清單項（`32. **…**`），不是標題，搜標題找不到：用 `^32\. ` 這種 pattern 搜行號，再從那一行讀到下一條規則為止（長的超過 80 行，只看搜到的那一行不算讀過）。
@@ -521,7 +522,7 @@ timeout／連不出去＝raw `httpx` 直連（改 `ctx.http.call`）或 slug 沒
 |------|------|
 | `CONTEXT.md` | ★ 術語表——預設表／自建表兩大類＋四個機制詞（含稱謂對照與禁用詞：舊稱 SaaS 表與外部產品名都不出現） |
 | `references/reference-index.md` | 外部 IDE 與 Builder 共用的參考章節索引：逐檔標示用途、載入時機、入口與資料邊界 |
-| `references/dev-rules.md` | **Phase 3 規則 18–37 的完整版**（資料雙軌分流、自建表命名、app_domain、冪等、排程限制、角色沿用、簽核攔截、分頁排序、時間、租戶網址、資料畫面四態與送出中、builder.access 破口、資料庫只放平台表或專屬資料庫、Hosted 不承載 DB、UAT 結論、即時撤權、介面文字從簡、介面不用 emoji、改動要檢查同租戶的其他 app）——主檔只有速查表，動手前讀原文 |
+| `references/dev-rules.md` | **Phase 3 規則 18–38 的完整版**（資料雙軌分流、自建表命名、app_domain、冪等、排程限制、角色沿用、簽核攔截、分頁排序、時間、租戶網址、資料畫面四態與送出中、builder.access 破口、資料庫只放平台表或專屬資料庫、Hosted 不承載 DB、UAT 結論、即時撤權、介面文字從簡、介面不用 emoji、改動要檢查同租戶的其他 app、寫入後不整頁重抓）——主檔只有速查表，動手前讀原文 |
 | `references/planning.md`<br>`references/template-workflow.md` | **Phase 1.5 的完整版**：§1.0 四問的理由與選項、計畫十二項逐項展開、閘門八條的理由與踩坑紀錄；**Phase 1.5 §1.0.5 模板盤點與「模板當素材」動線**：查詢端點與 slug 前綴分類、a／b／c 結論、`preview` 取碼與效果清單、效果繫結表、starter 建殼與自行 provision、端點權限表 |
 | `references/environment.md`<br>`references/review-workflow.md` | **Phase 1 的完整版**：租戶網址規則的推導與 401 同形成因、三層模型、`config.json` schema 2 與 `base_url` 三層來源、設定六步、憑證規則；**Phase 0 的完整版**：九步各自打哪個端點、Review 報告要列什麼、哪些情況標「必改」 |
 | `references/custom-app-dev-guide.md` | 核心 API 規格與架構理念；**§6.0 SDK 依模式分流表**、**§29 四條存取通道端點總表（internal／external／匿名／open）**、**§15.1 匿名存取的平台核可三態**、§12 Storage 坑表、**§27 租戶資料存取規則（Auth gate：403 帶 `reason` 的來源；§27.4 規劃敏感資料的資料層保護與資料保護表）**、§28 冷啟動／常駐（`always_on`）＋**§28.1 Custom 線常駐決策閘（預設關）** |
