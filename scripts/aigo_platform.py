@@ -65,7 +65,8 @@ EXIT_V2 = 3
 
 # v2 的部署模式 → 對使用者的說法。未列出的值照原樣顯示（平台之後可能加新模式）。
 MODE_LABELS = {
-    "cloud_saas": "線上託管（共用雲）",
+    # 未登入時託管專機也會回 cloud_saas，所以這個值只能說到「線上託管」
+    "cloud_saas": "線上託管",
     "managed_dedicated": "線上託管（專機）",
     "self_hosted": "自管",
 }
