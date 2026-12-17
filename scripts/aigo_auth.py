@@ -27,6 +27,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+import aigo_platform
+
 # === 常數 ===
 # 平台主域。**所有**前台與 API 一律走租戶空間 `https://{tenant}.ai-go.app/*`，
 # apex `https://ai-go.app` 不再是合法入口——見 `resolve_base_url()` 的說明。
@@ -611,6 +613,9 @@ def run_with_app(app: AppRef, command: list[str]) -> int:
     """在 app 的環境下執行指令（`aigo_auth.py run <alias> -- <cmd...>`）。"""
     if not command:
         raise RuntimeError("❌ 沒有給要執行的指令（在 `--` 之後）")
+    if app.base_url:
+        # Hosted 的 `aigo` CLI 也是 v1 的：租戶已在 v2 就不要把它放出去
+        aigo_platform.ensure_v1(app.base_url)
     print(app.describe())
     env = dict(os.environ)
     env.update(app_env(app))
@@ -1167,10 +1172,14 @@ def get_token(project_path: str = ".", force: bool = False) -> str:
 
     Raises:
         RuntimeError: 找不到憑證或租戶空間網址，訊息內含設定指引
+        aigo_platform.PlatformMovedError: 租戶已在 AI GO v2（RuntimeError 的子類，訊息是交接指示）
         httpx.HTTPStatusError: 帳密錯誤等登入失敗
     """
     load_env_file(project_path)
     base_url = resolve_base_url(project_path)
+    # 世代閘門：每次取 Token 前都確認租戶還在 v1。放在快取之前——
+    # 租戶升級後，舊 Token 在有效期內也不該再被拿去打任何東西。
+    aigo_platform.ensure_v1(base_url)
     cache = {} if force else _load_token_cache(project_path)
 
     # 換了租戶空間就整份快取作廢——Token 綁租戶，跨租戶沿用只會拿到難查的 403
@@ -1203,7 +1212,13 @@ def get_token(project_path: str = ".", force: bool = False) -> str:
             f"   建立範本：uv run --project scripts python scripts/aigo_auth.py setup"
         )
 
-    result = login(base_url, email, password)
+    try:
+        result = login(base_url, email, password)
+    except httpx.HTTPStatusError:
+        # 兩代的登入端點同形：網址在紀錄有效期內被 v2 接手時，v1 的帳密會拿到一個
+        # 與密碼錯無法分辨的失敗。登入失敗一律立刻重探，是 v2 就改丟交接指示。
+        aigo_platform.ensure_v1(base_url, force=True)
+        raise
     _save_token_cache(project_path, result, base_url)
     return result["access_token"]
 
@@ -1290,6 +1305,13 @@ def _cmd_status(project_path: str = ".") -> int:
     try:
         base_url, source = resolve_base_url_with_source(str(root) if root else project_path)
         print(f"租戶空間    : {base_url}   ← {source}")
+        generation = aigo_platform.check(base_url)
+        print(f"平台世代    : {aigo_platform.describe(base_url, generation)}")
+        if generation.get("generation") == aigo_platform.V2:
+            warnings.append(
+                f"這個租戶在 AI GO v2 上，本 skill 的流程都不適用——讀 {aigo_platform.HANDOFF_DOC}，"
+                "其他檢查先不用做"
+            )
         if root is not None and source.startswith("環境變數"):
             try:
                 cfg_url = validate_base_url(load_config(str(root)).get("base_url") or "")
@@ -1438,6 +1460,7 @@ if __name__ == "__main__":
         elif command == "login" and "--browser" in sys.argv[2:]:
             # 瀏覽器登入：密碼只在瀏覽器輸入；Token 寫進工作區 .aigo/token.json，不印出
             base_url = resolve_base_url(root)
+            aigo_platform.ensure_v1(base_url)
             result = browser_login(base_url)
             try:
                 me = verify_token(base_url, result["access_token"])

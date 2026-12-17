@@ -1,3 +1,48 @@
+## 1.93.0
+
+### 平台世代閘門：每次呼叫前確認租戶在 AI GO v1 還是 v2，v2 的租戶停下來交接
+
+客戶逐一升級到 AI GO v2，兩代會並行一段時間，而本 skill 只適用 v1。兩代的登入端點同形
+（`POST /api/v1/auth/login`），舊版 skill 對 v2 的租戶只會得到一個和密碼錯分不出來的失敗。
+本版起腳本在送出請求前先判定租戶屬於哪一代；確定是 v2 就停下，印出依據與交接指示，不送任何 v1 請求。
+**本 skill 不會被移除**：判定以租戶為單位，同一台機器上其他還在 v1 的租戶照常使用。
+
+- 新增 `scripts/aigo_platform.py`（零相依）：對租戶網址打免登入的 `GET /api/v1/system/mode`。
+  v2 回 200 且帶 `mode`（`cloud_saas`／`managed_dedicated`＝線上託管，`self_hosted`＝自管），v1 回 404 `{"detail":"Not Found"}`，
+  其餘一律當作無法判定並放行。指令：`detect`、`moved --to`、`list`、`forget`；v2 時結束碼 3。
+- 判定存在機器層的 `~/.aigo/tenants.json`（`AIGO_TENANTS_FILE` 可改位置）。v2 的紀錄不過期、不再連線；
+  v1 的紀錄一小時後重探；無法判定不寫紀錄，同一次執行內只探一次；只判 https 的租戶網址。
+- `aigo_auth.py`：`get_token()`（所有打 API 的腳本的共同入口）、`login --browser`、`run <alias> -- …` 在動作前過閘門；
+  帳密登入失敗時立刻重探一次，網址在紀錄有效期內被 v2 接手也會改印交接指示。`status` 多一行「平台世代」。
+- 升級後換了網址的租戶，舊網址仍然回 v1，探針看不出來：由使用者告知後用 `moved --url <舊> --to <新>` 記錄，
+  新網址探得出是 v2 才會記；這種紀錄不會被重探蓋掉，只有 `forget` 能清。
+- 新增 `references/v2-handoff.md`：三種情況的分法、不能做的事、交接步驟（安裝 v2 技能、Windows 走 WSL、交給 v2 技能）、
+  v2 技能還沒涵蓋的取得 CLI／重設密碼／登入（暫行）、兩代並存的注意事項。`SKILL.md` 在 Phase -1 之後加「平台世代閘門」一節。
+- `aigo_cli_check.py`：AI GO v2 的 CLI 也叫 `aigo`、預設也裝在 `~/.local/bin`。新增以子命令辨認世代
+  （`hosted --help` 成功＝v1；否則 `skills list` 成功＝v2），找到 v2 的 CLI 時回 `wrong_generation` 並說明怎麼讓兩個並存
+  （v1 installer 的 `AIGO_BIN_DIR`＋本腳本的 `AIGO_V1_CLI`），不再誤報成「版本太舊、請重裝」。
+- `troubleshooting.md` 加一列、`environment.md` 三層模型補 `tenants.json`、`reference-index.md` 與 README 登記新檔；
+  新增 eval 情境 `v2-tenant-handoff`。
+
+驗證（2026-12-16，Windows、Python 3.14 與 uv 的 3.13）：
+
+- `detect` 對真實環境實打：v1 正式租戶判成 v1；兩個 v2 的 UAT 租戶分別判成線上託管與自管並回結束碼 3；
+  回 401 的主機與連不上的網址判成無法判定並放行。其中一套自管部署 Python 驗不過憑證鏈，改走系統 curl 後判得出來。
+- `moved` 對真實環境實打：目標是 v1 網址時拒絕；目標是 v2 網址時記錄，之後對舊網址 `detect --force` 仍停下。
+- `tests/test_platform_gate.py` 30 個測試通過（假 fetcher 與本機 HTTP 伺服器，不連外）。整套測試在這台 Windows 上
+  與 main 的失敗集合相同（main 本來就有 31 個與平台相關的失敗），沒有新增失敗；既有測試都沒有碰到閘門或寫到紀錄檔。
+- `aigo_knowledge.py export` 與 `verify` 通過，新檔有進知識包。
+- 平台原始碼核對：v2 的路由與回應形狀依 `aigo-v2` main `215f21b`，v1 沒有這條路由依 `AI-GO` v1.31.0。
+
+還沒驗證：
+
+- `aigo_cli_check.py` 的世代辨認只用假的子行程測過：這台機器沒有裝任何一代的 `aigo`。
+- `references/v2-handoff.md` §4（取得 v2 的 CLI、重設密碼、登入）只依 v2 的原始碼與 README 整理，沒有實跑：
+  當天 v2 的 CLI 沒有可公開下載的檔案，也沒有 Windows 版。
+- 「升級後換了網址」沒有真實案例可測（探到的正式租戶都還在 v1）；UAT 上看到的都是原網址被 v2 接手。
+- eval 情境 `v2-tenant-handoff` 還沒跑過。
+- `SKILL.md` 在本版之前就超過 `check_docs.py` 的 500 行上限（534 行），本版再加 10 行，沒有在這裡處理。
+
 ## 1.92.0
 
 ### Supabase 搬遷：不能成為租戶成員的使用者改用 GoTrue 範本登入

@@ -49,6 +49,8 @@ https://xxx.apps.ai-go.app/…                  ❌ Custom App 執行期網域�
 | 身分 | `<工作區>/.aigo/.env` 覆寫 → `~/.aigo/.env` | 每人每租戶 | 同 email 在不同租戶是不同帳號，租戶不同就在工作區覆寫 |
 | 工作區 | 含 `.aigo/config.json` 的目錄＝**一個租戶**，內含 0..n 個 app | 每個目錄 | 多一個租戶＝多一個目錄；多一個 app＝登錄表多一筆；token.json 跟工作區走 |
 
+裝置層另有一份 `~/.aigo/tenants.json`：每個租戶目前在 AI GO v1 還是 v2 的判定紀錄，`aigo_auth.py` 每次取 Token 前都會讀（1.93.0 起）。它跟租戶走、不跟工作區走，不要手改；內容與指令見 `references/v2-handoff.md` §6。
+
 ### 配置檔 `.aigo/config.json`（schema 2）
 
 ```json
