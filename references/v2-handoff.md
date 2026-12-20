@@ -46,16 +46,18 @@
 
 1. **告知**：哪個租戶、v2 的哪種模式（線上託管或自管）、依據是什麼，以及接下來會做哪幾步。
 2. **確認 v2 技能已安裝，而且有起手流程**：可用技能裡有 `aigo-getting-started` 才算。
-   沒有就安裝；scope 與 agent 跟本 skill 當初的裝法一致（user scope 加 `-g`）：
+   沒有就安裝，裝在 agent 所在的環境（Windows 上就在 Windows 這一側裝，不必進 WSL；之後只有 `aigo` 指令要在 WSL 裡跑）。
+   scope 跟本 skill 一致：本 skill 在 `~/.claude/skills` 或 `~/.agents/skills` 底下就是 user scope，加 `-g`；
+   在某個專案資料夾的 `.claude/skills` 底下就是專案 scope，不加 `-g`。
 
    ```bash
-   npx skills add urfit-tech/aigo-v2-skills -y          # Windows 加 --copy
+   npx skills add urfit-tech/aigo-v2-skills -y          # Windows 加 --copy（Windows 預設建不了符號連結）
    ```
 
    已經裝過 v2 技能、卻沒有 `aigo-getting-started` 的，是裝到比較舊的版本，更新一次：
    `npx skills update -g --source urfit-tech/aigo-v2-skills`（專案層級把 `-g` 換成 `-p`）。
    v2 技能庫由另一組人維護，內容與版本會變動：**安裝、更新的方式以該 repo 的 README 為準**，本檔寫的指令對不上時照 README。
-   裝完確認技能目錄裡有 `aigo-getting-started/SKILL.md`。agent 要新會話才會載入新技能時，請使用者重開會話再繼續。
+   裝完確認技能目錄裡有 `aigo-getting-started/SKILL.md`。檔案在、但 agent 的可用技能清單裡還看不到 `aigo-getting-started` 時，代表要新會話才會載入：請使用者重開會話，並把原本的需求再說一次。
 3. **確認這台機器能跑 v2 的 CLI**：
 
    | 作業系統 | 做法 |
@@ -72,9 +74,13 @@
    | 登入之後的部署、看日誌等 CLI 操作 | `aigo-cli` |
    | 把這個租戶的 v1 Custom App 搬到 v2 | `aigo-custom-app-migration`（v1 工作區的 `src/`、`actions/` 是搬遷的輸入，留著） |
    | 決定用 Worker 還是 Container Service | `aigo-worker-vs-service` |
-   | 自管版的安裝與叢集維運 | `aigo-install`、`aigo` |
+   | 維運租戶的服務或自管的叢集 | `aigo` |
+
+   上表是 2026-12-20 v2 技能庫裡有的技能。v2 技能庫會增刪技能（例如安裝自管控制面的技能已經移除），**以使用者實際裝到的技能與該 repo 的 README 為準**；表裡的名字找不到時照 README 的選用表。
 
    入門步驟（取得 CLI、確認帳號的登入方式、第一次登入）以 v2 的 `aigo-getting-started` 為準；§4 只在 v2 技能裝不起來時當備援。
+
+   使用者原本的需求不要丟掉。要改的若是舊平台上做的 Custom App，它在 v2 上要先搬遷才能改，第一步之後接 `aigo-custom-app-migration`；先跟使用者確認這件事，不要直接開始改程式。
 
 ## 4. 入門步驟的備援（v2 技能裝不起來時才用）
 

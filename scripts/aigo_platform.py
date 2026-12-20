@@ -150,7 +150,8 @@ def handoff_message(base_url: str, record: dict) -> str:
     lines += [
         f"   依據：{record.get('evidence') or '（無）'}（判定於 {when}）",
         f"   下一步：讀 {HANDOFF_DOC}，照交接流程改用 v2 技能；不要重試、不要換方式登入。",
-        f"   判定有誤時：python scripts/aigo_platform.py forget --url {base_url}",
+        f"   使用者說沒有升級時：python scripts/aigo_platform.py detect --url {base_url} --force 重探一次；"
+        f"仍判成 v2 就以探測為準，照 {HANDOFF_DOC} §1 處理，不要清紀錄。",
     ]
     return "\n".join(lines)
 

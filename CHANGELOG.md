@@ -1,3 +1,23 @@
+## 1.93.4
+
+### 交接文件不再列出 v2 技能庫已經移除的技能
+
+v2 技能庫在 2026-12-17 移除了安裝自管控制面的 `aigo-install`，`references/v2-handoff.md` §3 第 4 步的對照表還列著它。
+本版拿掉這一列的 `aigo-install`，並註明表裡的技能名以使用者實際裝到的技能與 v2 技能庫的 README 為準。
+
+另外依一次不帶背景的演練（只讀 1.93.3 的技能文字，處理「v2 租戶要加按鈕並發布」）修正四處會讓 agent 猜的地方：
+
+- 腳本的停止訊息原本叫人判定有誤時直接 `forget`，與交接文件 §1「先 `detect --force` 重探、不要清紀錄」相反；改成與 §1 一致。
+- §3 第 2 步：寫明怎麼看出本 skill 是 user scope 還是專案 scope；Windows 上 v2 技能裝在 Windows 這一側，只有 `aigo` 指令在 WSL 裡跑；
+  `--copy` 的原因；怎麼判斷要不要重開會話。
+- §3 第 4 步：使用者原本要改的若是舊平台的 Custom App，在 v2 上要先搬遷，先跟使用者確認再接 `aigo-custom-app-migration`。
+
+演練結果：停下後沒有重試登入或打 v1 端點、告知不會移除本 skill、給出 v2 技能的安裝指令、
+發現沒有 WSL 時停下並說明要本人以系統管理員權限啟用、指出下一個技能、沒有經手密碼或 token，六項都符合。
+
+驗證（2026-12-20）：v2 技能庫主線全新安裝得到 6 個技能（`aigo`、`aigo-cli`、`aigo-custom-app-migration`、
+`aigo-getting-started`、`aigo-worker-guide`、`aigo-worker-vs-service`），對照表其餘的名字都在。
+
 ## 1.93.3
 
 ### 交接文件不再寫死 v2 技能庫的版本與做法；模式標示不再把專機說成共用雲
