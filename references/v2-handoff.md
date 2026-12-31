@@ -46,7 +46,7 @@
 
 1. **告知**：哪個租戶、v2 的哪種模式（線上託管或自管）、依據是什麼，以及接下來會做哪幾步。
 2. **確認 v2 技能已安裝，而且有起手流程**：可用技能裡有 `aigo-getting-started` 才算。
-   沒有就安裝，裝在 agent 所在的環境（Windows 上就在 Windows 這一側裝，不必進 WSL；之後只有 `aigo` 指令要在 WSL 裡跑）。
+   沒有就安裝，裝在 agent 所在的環境（Windows 上就在 Windows 這一側裝，不必進 WSL）。
    scope 跟本 skill 一致：本 skill 在 `~/.claude/skills` 或 `~/.agents/skills` 底下就是 user scope，加 `-g`；
    在某個專案資料夾的 `.claude/skills` 底下就是專案 scope，不加 `-g`。
 
@@ -63,7 +63,7 @@
    | 作業系統 | 做法 |
    |---|---|
    | Linux、Apple Silicon 的 macOS | 直接使用 |
-   | Windows | 走 WSL。`wsl --status` 正常就在 WSL 裡做後面所有 CLI 步驟；沒有 WSL 時告知使用者需要系統管理員權限、通常要重開機，`wsl --install` 由**本人**執行 |
+   | Windows x64 | 原生可用（v2 技能庫 0.5.1 起）：照 `aigo-getting-started` 的 `references/install-windows.md`，預設裝到 `%LOCALAPPDATA%\Programs\aigo-v2\aigo.exe`，不改 PATH、不蓋掉 v1 的 `aigo.exe`。機器上已有 WSL 裡的 v2 CLI 也可以沿用。兩種都沒有、又裝不到 v2 技能時才退回 §4（§4 的指令是 shell script，要在 WSL 裡跑）|
    | Intel 的 macOS | v2 的 CLI 不支援，停下來告知 |
 
 4. **交給 v2 技能**：之後的工作一律照 v2 技能。
@@ -86,6 +86,7 @@
 
 > v2 技能庫有 `aigo-getting-started`，**正常情況照它做，不要照本節**；兩邊寫法不同時以 v2 技能為準。
 > 本節是 2026-12-17 當天實測結果的摘要，只在裝不到 v2 技能（沒有網路、沒有 `npx`）時使用，之後不再跟著 v2 更新。
+> 本節提到的「Windows 在 WSL 裡執行」「Windows 這一側的終端機不能隱藏輸入」也是當天的狀況；v2 技能庫 0.5.1 起已有 Windows x64 原生安裝與登入的做法，裝得到 v2 技能時一律照它。
 > 2026-12-17 在第一個正式環境的 v2 租戶上走過：官方安裝停在下載被拒；重新設定密碼後 CLI 可以登入，唯讀指令可用。
 
 這一節最容易卡住的是 §4.2。**先做 §4.2 再做 §4.1 也可以**：帳號沒有密碼的話，裝好 CLI 也登不進去。
@@ -145,7 +146,7 @@
 - **CLI 同名**。v1 的 Hosted App CLI 和 v2 的 CLI 都叫 `aigo`，預設都裝在 `~/.local/bin`，後裝的會蓋掉先裝的。
   裝 v2 的 CLI 之前先跑 `python scripts/aigo_cli_check.py --json`：
   機器上有 v1 的 CLI，而且還有 v1 租戶的 Hosted App 要部署時，先照該腳本印出的做法把 v1 的 CLI 移到另一個目錄
-  （`AIGO_BIN_DIR`＋`AIGO_V1_CLI`）。Windows 加 WSL 的機器不會撞：v1 的是 Windows 這側的 `aigo.exe`，v2 的在 WSL 裡。
+  （`AIGO_BIN_DIR`＋`AIGO_V1_CLI`）。Windows 加 WSL 的機器不會撞：v1 的是 Windows 這側的 `aigo.exe`，v2 的在 WSL 裡。v2 裝在 Windows 原生時，照 v2 技能的建議裝到獨立目錄 `%LOCALAPPDATA%\Programs\aigo-v2\`、不改 PATH，同樣不會蓋掉 v1。
 - **憑證各自獨立**。v1 在 `~/.aigo/.env` 與 `<工作區>/.aigo/token.json`，v2 在 `~/.config/aigo/credentials.json`。不要互相搬。
 - **專案目錄分開**。v2 的 `aigo dev` 預設也把本機狀態放在專案的 `.aigo/`。v2 的專案另開目錄，不要建在 v1 的工作區裡。
 - **平台問題的回報**。v2 的問題不要用本 skill 的 `report_issue.py`。回報方式照 v2 技能庫 README 當時的說明；沒有寫的話，把狀況整理好請使用者聯絡 AI GO 團隊。
