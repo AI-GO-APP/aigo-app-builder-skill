@@ -1,12 +1,13 @@
 ---
 name: aigo-builder
 description: >
-  Use when working on an AI GO Custom App (ai-go.app)：開發前端（React + TypeScript）
+  僅適用仍在 AI GO v1 的租戶（已升級 v2 的租戶改用 aigo-getting-started／aigo-cli／aigo-custom-app-migration 等 v2 技能）。
+  Use when working on an AI GO v1 Custom App (ai-go.app)：開發前端（React + TypeScript）
   或 Server-Side Action（Python）、部署與驗證、從零規劃新 App（需求盤點、
   Custom App／Hosted App 產品線判斷）、規劃使用者授權架構（角色、app 角色白名單、
   批次邀請內外部人員）、規劃資料架構（資料中心自建表 / Data Reference）、
   接 Webhook 或設定 App 排程、將現有系統或整套專案
-  （前端＋後端＋DB；Supabase / Google Sheet / MySQL 等）搬入／遷入 AI GO。
+  （前端＋後端＋DB；Supabase / Google Sheet / MySQL 等）搬入／遷入 AI GO v1。
 ---
 
 # AI GO Custom App Builder
@@ -41,6 +42,16 @@ AI GO 預先定義了中小企業通用的資料庫結構（預設表），同�
 Hosted 及其他寫入照學習版的範圍預檢，再走本技能既有流程；Hosted Actions 範本見 `resources/hosted-ci.py` 與 `resources/hosted-deploy.example.yml`。
 一般工作區未啟用課程設定時，原流程與工具行為不變。
 
+## 平台世代閘門（★ 本 skill 只適用 AI GO v1）
+
+客戶逐一升級到 AI GO v2，兩代並行。`aigo_auth.py` 在取 Token、登入、`run` 之前都會確認租戶屬於哪一代
+（`scripts/aigo_platform.py`，判定存在 `~/.aigo/tenants.json`），不必另外執行。
+
+- 腳本印出「⛔ 這個租戶已經在 AI GO v2 上」，或 `status` 的「平台世代」是 v2 → **停下所有流程，讀 `references/v2-handoff.md`**；不重試、不換方式登入、不繞過
+- 使用者提到租戶已升級、給了新網址，或工作目錄是 v2 專案（`wrangler.toml`／`aigo.toml`）→ 舊網址仍回 v1、腳本擋不到，照該檔 §1 記錄後交接
+- 判定以租戶為單位：其他還在 v1 的租戶照常用本 skill，不解除安裝、不刪 v1 憑證
+- 已確知這次的工作屬於 v2 租戶時（使用者明說、全域或專案規則寫明、工作目錄是 v2 專案），本 skill 的流程從這裡就停，**包含下面的 Phase -1**：直接讀 `references/v2-handoff.md` 交接，不必先同步本 skill
+
 ## Phase -1：Skill 自我更新（每次觸發時執行，發現新版即強制同步）
 
 課程工作區若本回合只問觀念，或使用者明確要求不做本機變更，先直接回答；更新留到第一次進入實作前，不能假裝已檢查。其他工作區維持下列更新流程。
@@ -74,15 +85,6 @@ python scripts/check_update.py     # macOS / Linux 用 python3
   卻沒被同步到，提醒他們到該專案觸發一次 skill，之後那份就會入列、下次一起被同步。
 - **禁止繞過**：不要為了保住本地修改而跳過本階段、改用 `--check-only`、或建議使用者
   這麼做。要改 skill 內容，走 repo 的 PR；裝在本機的副本只能是遠端 main 的鏡像。
-
-## 平台世代閘門（★ 本 skill 只適用 AI GO v1）
-
-客戶逐一升級到 AI GO v2，兩代並行。`aigo_auth.py` 在取 Token、登入、`run` 之前都會確認租戶屬於哪一代
-（`scripts/aigo_platform.py`，判定存在 `~/.aigo/tenants.json`），不必另外執行。
-
-- 腳本印出「⛔ 這個租戶已經在 AI GO v2 上」，或 `status` 的「平台世代」是 v2 → **停下所有流程，讀 `references/v2-handoff.md`**；不重試、不換方式登入、不繞過
-- 使用者提到租戶已升級、給了新網址，或工作目錄是 v2 專案（`wrangler.toml`／`aigo.toml`）→ 舊網址仍回 v1、腳本擋不到，照該檔 §1 記錄後交接
-- 判定以租戶為單位：其他還在 v1 的租戶照常用本 skill，不解除安裝、不刪 v1 憑證
 
 ## 源頭意圖分流（進入流程前先判讀）
 
@@ -540,5 +542,5 @@ timeout／連不出去＝raw `httpx` 直連（改 `ctx.http.call`）或 slug 沒
 | `references/pre-report-self-grill.md`<br>`references/issue-reporting.md` | **回報平台問題前（必走）**：預設平台正確、六輪自審排除樹、送出條件、已排除清單；**回報平台問題時**：BDD 撰寫規範、指令、進度追蹤 |
 | `references/platform-behaviors.md` | **實測行為補遺**：DB Proxy 分頁與筆數上限、`custom_data` 不可伺服器端過濾、TIMESTAMP 格式、seed 表唯讀、`ctx.erp` 白名單、**app 執行期網址總表（§6.2：internal／external × 正式／測試）**、深連結與「找不到此應用」三層（§6.2）、空渲染偵測、API 權限閘（app 軸；人軸見 dev-guide §27） |
 | `references/hosted-apps.md` | **Hosted App（「自訂 App」）產品線**：與 Custom App 的邊界、應用形狀硬規則、部署 API、**部署後驗證閘門（§3.4＝Phase 4.2 的等價物）**、env 規則、同租戶 App 互相呼叫（§6.1）、即時更新（§7.4）、錯誤碼對照——Phase 1.5 判斷走這條線或混合方案時讀 |
-| `references/v2-handoff.md` | **租戶已在 AI GO v2 時（腳本自己停下，或使用者說已升級）**：三種情況的分法、不能做的事、交接步驟（裝 v2 技能、Windows 走 WSL）、入門步驟以 v2 的 `aigo-getting-started` 為準（§4 是裝不到 v2 技能時的備援）、兩代並存（同名 CLI、憑證、目錄）、判定紀錄與 `aigo_platform.py` 指令 |
+| `references/v2-handoff.md` | **租戶已在 AI GO v2 時（腳本自己停下，或使用者說已升級）**：三種情況的分法、不能做的事、交接步驟（裝 v2 技能、確認這台機器的 v2 CLI）、入門步驟以 v2 的 `aigo-getting-started` 為準（§4 是裝不到 v2 技能時的備援）、兩代並存（同名 CLI、憑證、目錄）、判定紀錄與 `aigo_platform.py` 指令 |
 | `references/data-operations.md` | **資料操作模式（不開發 app）**：四條使用者身分資料面與權限閘、**寫入閘門（§3.5，正式資料不可逆）**、模組 REST 慣例、匯出白名單、Meta 值域、出錯與回報出口（§7）——源頭意圖判成「資料操作」時讀 |
